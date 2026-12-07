@@ -32,7 +32,7 @@ python scripts/check_doc_routes.py          # this document vs the contract
 | `GET` | `/api/v1/coverage/clusters` | Public | Multi-publisher story clustering. |
 | `GET` | `/api/v1/coverage/graph` | Public | Cytoscape-compatible node/edge topology. |
 | `GET` | `/api/v1/ingestion/status` | Public | Ingestion status and provider telemetry. |
-| `POST` | `/api/v1/ingestion/refresh` | Administrative¹ | Triggers live ingestion. |
+| `POST` | `/api/v1/ingestion/refresh` | Administrative in production; optional in development¹ | Triggers live ingestion. |
 | `GET` | `/api/v1/integrations` | Public | Provider registry with truthful maturity states. |
 | `GET` | `/api/v1/integrations/status` | Public | Provider status list. |
 | `GET` | `/api/v1/integrations/{provider_id}` | Public | One provider's status and quota telemetry. |
@@ -41,7 +41,7 @@ python scripts/check_doc_routes.py          # this document vs the contract
 | `POST` | `/api/v1/integrations/{provider_id}/refresh` | Administrative | On-demand provider ingestion. |
 | `GET` | `/api/v1/methodology` | Public | Model, dataset, and evaluation documentation. |
 
-¹ Gated only when `REQUIRE_ADMIN_AUTH_FOR_INGESTION=true`; see §3.
+¹ Production always requires admin authentication; development can opt in with `REQUIRE_ADMIN_AUTH_FOR_INGESTION=true`; see §5.
 
 Unauthenticated `POST` operations here are read-only computations over server-side
 data (`/analysis`, `/evidence/search`) or content-addressed upserts (`/articles`);
@@ -129,8 +129,8 @@ every privileged route. It is never re-implemented per router.
 closed):
 
 * `ADMIN_API_KEY` must be configured; otherwise administrative requests return
-  `503 SERVICE_UNAVAILABLE` and startup rejects the configuration when
-  enforcement is enabled.
+  `503 SERVICE_UNAVAILABLE`. Startup rejects a production configuration without
+  the key.
 * `X-Admin-Key` must match, compared in constant time. Missing/blank/wrong →
   `401 UNAUTHORIZED` with `WWW-Authenticate: ApiKey`.
 * No loopback or forwarding-header bypass exists.
@@ -145,14 +145,15 @@ closed):
   spoof locality. Remote callers always need `X-Admin-Key`.
 * `REQUIRE_ADMIN_AUTH_IN_DEV=true` removes the bypass during development.
 
-**Ingestion trigger:** `POST /ingestion/refresh` is additionally controlled by
-`REQUIRE_ADMIN_AUTH_FOR_INGESTION` (default `false`) so local development keeps
-working; when enabled it applies the same policy above and adds rate limiting.
-Provider `test`/`refresh` are **always** gated by the policy and always
-rate-limited, because they spend upstream quota.
+**Ingestion trigger:** `POST /ingestion/refresh` always applies the same policy in
+production and is rate-limited there. In development, set
+`REQUIRE_ADMIN_AUTH_FOR_INGESTION=true` to opt in (default `false`), which also
+enables rate limiting. Provider `test`/`refresh` are **always** gated and
+rate-limited because they spend upstream quota.
 
 **Startup validation** rejects: an unknown `APP_ENV`, an `ADMIN_API_KEY` shorter
-than 16 characters, and `REQUIRE_ADMIN_AUTH_FOR_INGESTION=true` without a key.
+than 16 characters, production without an admin key, and
+`REQUIRE_ADMIN_AUTH_FOR_INGESTION=true` without a key.
 
 Secrets never appear in responses or logs: only presence (`[Configured]`) and
 redacted fragments are logged.
@@ -165,7 +166,7 @@ Application rate limiting is deliberately separate from provider quota budgets.
 |---|---|---|
 | `integrations:test` | 30 requests/minute per client | Always |
 | `integrations:refresh` | 30 requests/minute per client | Always |
-| `ingestion:refresh` | 30 requests/minute per client | Only when administrative enforcement is enabled |
+| `ingestion:refresh` | 30 requests/minute per client | Production, or when development enforcement is enabled |
 
 Configure with `ADMIN_RATE_LIMIT_PER_MINUTE`. Exceeding a limit returns
 `429 RATE_LIMITED` with `Retry-After`.
