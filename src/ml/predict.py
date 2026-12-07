@@ -56,6 +56,7 @@ class FakeNewsScreeningModel:
         self.verify_checksum = verify_checksum
         self.integrity_verified = False
         self.model_version = "unknown"
+        self.load_status_reason = "uninitialized"
         self.vectorizer = None
         self.classifier = None
         self._load_artifacts()
@@ -63,9 +64,10 @@ class FakeNewsScreeningModel:
     def _verify_artifacts_manifest(self) -> Optional[Dict[str, Any]]:
         """Validates SHA-256 digests of vectorizer and classifier against manifest.json."""
         if not os.path.exists(self.manifest_path):
+            self.load_status_reason = "manifest_missing"
             logger.error(
-                "Model integrity manifest missing at %s; refusing to load untrusted artifacts.",
-                self.manifest_path,
+                "Model integrity manifest missing (%s); refusing to load untrusted artifacts.",
+                os.path.basename(self.manifest_path),
             )
             return None
 
@@ -74,35 +76,48 @@ class FakeNewsScreeningModel:
                 manifest = json.load(f)
             artifacts = manifest.get("artifacts", {})
             if not isinstance(artifacts, dict):
-                logger.error("Invalid model manifest structure at %s.", self.manifest_path)
+                self.load_status_reason = "manifest_invalid"
+                logger.error(
+                    "Invalid model manifest structure in %s.", os.path.basename(self.manifest_path)
+                )
                 return None
 
             for path in (self.vectorizer_path, self.classifier_path):
                 name = os.path.basename(path)
                 meta = artifacts.get(name)
                 if not isinstance(meta, dict) or not meta.get("sha256"):
-                    logger.error("Artifact %s missing from manifest %s.", name, self.manifest_path)
+                    self.load_status_reason = "manifest_entry_missing"
+                    logger.error("Artifact %s missing from model manifest.", name)
                     return None
                 expected_sha = str(meta["sha256"]).strip().lower()
                 actual_sha = _compute_sha256(path)
                 if not hmac.compare_digest(actual_sha, expected_sha):
+                    self.load_status_reason = "checksum_mismatch"
                     logger.error(
                         "SHA-256 mismatch for model artifact %s (expected=%s, actual=%s). "
                         "Refusing to deserialize potentially tampered artifact.",
-                        path,
+                        name,
                         expected_sha,
                         actual_sha,
                     )
                     return None
             return manifest
         except Exception as exc:
-            logger.error("Failed to verify model manifest %s: %s", self.manifest_path, exc)
+            self.load_status_reason = "manifest_verification_error"
+            logger.error("Failed to verify model manifest: %s", exc)
             return None
 
     def _load_artifacts(self):
-        if not os.path.exists(self.vectorizer_path) or not os.path.exists(self.classifier_path):
-            logger.warning(
-                "Model artifacts not found at %s and %s", self.vectorizer_path, self.classifier_path
+        missing = [
+            os.path.basename(p)
+            for p in (self.vectorizer_path, self.classifier_path)
+            if not os.path.exists(p)
+        ]
+        if missing:
+            self.load_status_reason = "artifacts_missing"
+            logger.error(
+                "Model artifacts missing (%s); ML screening will remain uninitialized (readiness=503).",
+                ", ".join(missing),
             )
             return
 
@@ -144,12 +159,14 @@ class FakeNewsScreeningModel:
             self.classifier = loaded_classifier
             if self.classifier is not None and not hasattr(self.classifier, "multi_class"):
                 self.classifier.multi_class = "auto"
+            self.load_status_reason = "loaded"
             logger.info(
                 "Loaded vectorizer and classifier artifacts successfully (version=%s, verified=%s).",
                 self.model_version,
                 self.integrity_verified,
             )
         except Exception as e:
+            self.load_status_reason = "load_error"
             logger.error("Failed to load model artifacts: %s", str(e))
             self.vectorizer = None
             self.classifier = None

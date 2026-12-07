@@ -100,8 +100,10 @@ node_modules/
 !.env.example
 !.env.*.example
 
-# Local training & experiment artifacts (untrack generated joblib dumps while keeping code/metrics)
+# Local training & experiment artifacts (untrack generated joblib dumps while keeping production artifacts)
 models/*.joblib
+!models/classifier.joblib
+!models/tfidf_vectorizer.joblib
 models/backup/
 *.pkl
 *.pickle
