@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppLayout } from '../components/layout/AppLayout';
 
-const { mockGetHealth, mockTriggerRefresh } = vi.hoisted(() => ({
+const { mockGetHealth, mockTriggerRefresh, mockGetErrorMessage } = vi.hoisted(() => ({
   mockGetHealth: vi.fn(),
   mockTriggerRefresh: vi.fn(),
+  mockGetErrorMessage: vi.fn((_error: unknown, fallback: string) => fallback),
 }));
 
 vi.mock('../services/api', () => ({
@@ -14,6 +15,7 @@ vi.mock('../services/api', () => ({
     getHealth: mockGetHealth,
     triggerRefresh: mockTriggerRefresh,
   },
+  getErrorMessage: mockGetErrorMessage,
 }));
 
 const renderLayout = () => {
@@ -57,6 +59,26 @@ describe('AppLayout Navigation and Runtime Status', () => {
     expect(await screen.findByText('SYSTEM READY')).toBeDefined();
     expect(
       screen.getByText('Database connected · ML model loaded · 12 fact-check entries indexed'),
+    ).toBeDefined();
+  });
+
+  it('shows an actionable message when production sync is rejected', async () => {
+    mockGetHealth.mockResolvedValue({
+      ready: true,
+      database: 'connected',
+      ml_model: 'loaded',
+      fact_checks_indexed: 12,
+      retriever: 'ready',
+    });
+    mockTriggerRefresh.mockRejectedValueOnce(new Error('Admin authorization required'));
+    mockGetErrorMessage.mockReturnValue('Admin authorization required. Enable admin access in Integrations.');
+
+    renderLayout();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sync Data Feeds' }));
+
+    expect(await screen.findByRole('alert')).toBeDefined();
+    expect(
+      screen.getByText('Admin authorization required. Enable admin access in Integrations.'),
     ).toBeDefined();
   });
 
