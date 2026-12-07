@@ -40,6 +40,7 @@ from backend.api.errors import (
     validation_exception_handler,
 )
 from backend.api.routes import (
+    admin,
     analysis,
     articles,
     coverage,
@@ -577,6 +578,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     api_prefix = settings.API_V1_STR
+    app.include_router(admin.router, prefix=api_prefix)
     app.include_router(health.router, prefix=api_prefix)
     app.include_router(dashboard.router, prefix=api_prefix)
     app.include_router(articles.router, prefix=api_prefix)
