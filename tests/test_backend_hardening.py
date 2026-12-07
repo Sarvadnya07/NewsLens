@@ -19,7 +19,8 @@ from fastapi.testclient import TestClient
 
 from backend.api.dependencies import get_news_service
 from backend.api.errors import ERROR_TAXONOMY, problem_type_for
-from backend.main import app, refresh_coordinator
+from backend.config import settings
+from backend.main import app, refresh_coordinator, ingestion_enforcement_enabled, validate_security_configuration
 from src.models import NormalizedArticle
 from src.storage.database import DatabaseManager
 
@@ -259,6 +260,34 @@ def test_concurrent_ingestion_refresh_is_rejected(isolated_test_db):
 
     assert response.status_code == 409
     assert response.json()["code"] == "CONFLICT"
+
+def test_production_always_enforces_ingestion_admin_auth(isolated_test_db, monkeypatch):
+    """Production must not inherit the development-only ingestion-auth opt-out."""
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False)
+    monkeypatch.setattr(settings, "ADMIN_API_KEY", None)
+
+    assert ingestion_enforcement_enabled() is True
+
+    response = TestClient(app).post(
+        "/api/v1/ingestion/refresh",
+        json={"source_type": "rss"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "SERVICE_UNAVAILABLE"
+
+
+def test_production_configuration_requires_admin_key(monkeypatch):
+    """A production deployment without its administrative credential must fail closed."""
+    config = SimpleNamespace(
+        APP_ENV="production",
+        ADMIN_API_KEY=None,
+        REQUIRE_ADMIN_AUTH_FOR_INGESTION=False,
+    )
+
+    with pytest.raises(RuntimeError, match="requires ADMIN_API_KEY"):
+        validate_security_configuration(config)
 
 
 # ------------------------------------------------------------------- metrics
