@@ -12,7 +12,7 @@ import {
   Search,
   Monitor,
 } from 'lucide-react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { newsApi } from '../../services/api';
 import { NewsLensLogo } from '../ui/NewsLensLogo';
 
@@ -69,6 +69,13 @@ const navItems = [
 
 export const AppLayout: React.FC = () => {
   const queryClient = useQueryClient();
+  const healthQuery = useQuery({
+    queryKey: ['system-health'],
+    queryFn: newsApi.getHealth,
+    refetchInterval: 30_000,
+    staleTime: 10_000,
+    retry: 1,
+  });
 
   const syncMutation = useMutation({
     mutationFn: () => newsApi.triggerRefresh(),
@@ -155,16 +162,36 @@ export const AppLayout: React.FC = () => {
         {/* Datastore and Sync Widget in Sidebar */}
         <div className="p-4 border-t border-[#1E3A5F]/80 bg-[#070D18]/95 backdrop-blur-xs">
           <div className="flex items-center justify-between mb-2.5 text-xs">
-            <span className="flex items-center gap-1.5 text-[#27C6C1] font-semibold text-[11px] tracking-wide">
-              <span className="w-2 h-2 rounded-full bg-[#27C6C1] animate-pulse"></span>
-              LIVE DATASTORE
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  healthQuery.isError
+                    ? 'bg-rose-400'
+                    : healthQuery.data?.ready
+                      ? 'bg-emerald-400'
+                      : healthQuery.isLoading
+                        ? 'bg-slate-400'
+                        : 'bg-amber-400'
+                }`}
+              ></span>
+              {healthQuery.isLoading
+                ? 'CHECKING SERVICE'
+                : healthQuery.isError
+                  ? 'API UNAVAILABLE'
+                  : healthQuery.data?.ready
+                    ? 'SYSTEM READY'
+                    : 'DEGRADED SERVICE'}
             </span>
-            <span className="text-[10px] bg-emerald-950/80 text-emerald-400 px-2 py-0.5 rounded font-mono border border-emerald-500/30">
-              v1.0-prod
+            <span className="text-[10px] bg-white/5 text-[#A0AEC0] px-2 py-0.5 rounded font-mono border border-white/10">
+              LIVE HEALTH
             </span>
           </div>
           <p className="text-[11px] text-[#94A3B8] leading-snug mb-3">
-            SQLite persistence active with verified GDELT & RSS Indian news wires.
+            {healthQuery.isError
+              ? 'Readiness diagnostics are unavailable. Check the API connection.'
+              : healthQuery.data
+                ? `Database ${healthQuery.data.database} · ML model ${healthQuery.data.ml_model} · ${healthQuery.data.fact_checks_indexed} fact-check entries indexed`
+                : 'Waiting for the backend readiness probe.'}
           </p>
           <button
             onClick={() => syncMutation.mutate()}
