@@ -26,9 +26,13 @@ def _admin_gate(request: Request) -> bool:
     Imported lazily because ``backend.main`` includes this router, so a
     module-level import would be circular.
     """
-    from backend.main import verify_admin_access, verify_ingestion_access
+    from backend.main import (
+        ingestion_enforcement_enabled,
+        verify_admin_access,
+        verify_ingestion_access,
+    )
 
-    if not bool(getattr(settings, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False)):
+    if not ingestion_enforcement_enabled():
         return True
     if not bool(getattr(settings, "ALLOW_UNAUTHENTICATED_ADMIN_IN_DEV", True)):
         return verify_admin_access(request)
@@ -89,12 +93,13 @@ def trigger_refresh(
 ):
     """Executes live synchronization from verified Indian news feeds.
 
-    Triggers upstream provider requests, so it is gated by the administrative
-    policy whenever ``REQUIRE_ADMIN_AUTH_FOR_INGESTION`` is enabled and rate
-    limited once enforcement is on. See ``docs/API.md``.
+    Triggers upstream provider requests. Production always requires the
+    administrative key; development can opt in with
+    ``REQUIRE_ADMIN_AUTH_FOR_INGESTION``. Enforced requests are rate limited.
     """
-    if bool(getattr(settings, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False)):
-        from backend.main import enforce_rate_limit
+    from backend.main import enforce_rate_limit, ingestion_enforcement_enabled
+
+    if ingestion_enforcement_enabled():
 
         enforce_rate_limit(request, scope="ingestion:refresh")
 
