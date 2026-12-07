@@ -144,7 +144,7 @@ describe('IntegrationsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enable admin actions' }));
 
     expect(mockCreateAdminSession).toHaveBeenCalledWith('test-admin-secret-value');
-    expect(mockSetAdminSessionToken).toHaveBeenCalledWith('temporary-session-token');
+    expect(mockSetAdminSessionToken).toHaveBeenCalledWith('temporary-session-token', 900);
     expect((keyInput as HTMLInputElement).value).toBe('');
     expect(await screen.findByText(/Temporary admin session active for 15 minutes/)).toBeDefined();
     expect(
