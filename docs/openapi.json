@@ -1101,8 +1101,8 @@
           },
           "top_k": {
             "default": 5,
-            "maximum": 20,
-            "minimum": 1,
+            "maximum": 20.0,
+            "minimum": 1.0,
             "title": "Top K",
             "type": "integer"
           }
@@ -1174,7 +1174,7 @@
                 "type": "null"
               }
             ],
-            "default": 0,
+            "default": 0.0,
             "title": "Similarity Score"
           },
           "source_url": {
@@ -1226,7 +1226,7 @@
                 "type": "null"
               }
             ],
-            "default": 1,
+            "default": 1.0,
             "title": "Weight"
           }
         },
@@ -1315,8 +1315,8 @@
           "max_pages": {
             "anyOf": [
               {
-                "maximum": 5,
-                "minimum": 1,
+                "maximum": 5.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -1494,8 +1494,8 @@
           "max_pages": {
             "anyOf": [
               {
-                "maximum": 10,
-                "minimum": 1,
+                "maximum": 10.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -1535,7 +1535,7 @@
         "description": "Result of ``POST /integrations/{provider_id}/refresh``.\n\n``status`` uses the ingestion provider-status vocabulary\n(``success``, ``no_results``, ``disabled``, ``rate_limited``,\n``provider_unavailable``, ``timeout``, ``invalid_response``,\n``not_implemented``).",
         "properties": {
           "duration_ms": {
-            "default": 0,
+            "default": 0.0,
             "title": "Duration Ms",
             "type": "number"
           },
@@ -1859,26 +1859,26 @@
         "properties": {
           "page": {
             "description": "Current page number",
-            "minimum": 1,
+            "minimum": 1.0,
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
             "description": "Items per page",
-            "maximum": 100,
-            "minimum": 1,
+            "maximum": 100.0,
+            "minimum": 1.0,
             "title": "Page Size",
             "type": "integer"
           },
           "total_items": {
             "description": "Total matching items",
-            "minimum": 0,
+            "minimum": 0.0,
             "title": "Total Items",
             "type": "integer"
           },
           "total_pages": {
             "description": "Total pages",
-            "minimum": 0,
+            "minimum": 0.0,
             "title": "Total Pages",
             "type": "integer"
           }
