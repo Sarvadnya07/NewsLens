@@ -40,13 +40,14 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 newslens \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin newslens \
-    && mkdir -p /var/lib/newslens \
-    && chown -R 10001:10001 /var/lib/newslens
+    && mkdir -p /var/lib/newslens /backups \
+    && chown -R 10001:10001 /var/lib/newslens /backups
 
 WORKDIR /app
 
 COPY --from=builder /install /usr/local
 COPY backend ./backend
+COPY scripts ./scripts
 COPY src ./src
 COPY data/fact_checks.json ./data/fact_checks.json
 COPY --from=builder /app/models ./models
