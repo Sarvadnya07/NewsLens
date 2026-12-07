@@ -4,6 +4,15 @@ export interface APIResponse<T> {
   message?: string;
 }
 
+/** Runtime readiness reported by the backend, not a static deployment claim. */
+export interface ReadinessStatus {
+  ready: boolean;
+  database: 'connected' | 'unreachable';
+  ml_model: 'loaded' | 'uninitialized';
+  fact_checks_indexed: number;
+  retriever: 'ready' | 'empty';
+}
+
 /** RFC 9457 Problem Details field-level failure. */
 export interface ProblemFieldError {
   field: string;
