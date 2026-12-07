@@ -119,8 +119,10 @@ def admin_api_key() -> str:
     return str(getattr(settings, "ADMIN_API_KEY", None) or "").strip()
 
 
-def ingestion_enforcement_enabled() -> bool:
-    return bool(getattr(settings, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False))
+def ingestion_enforcement_enabled(config=None) -> bool:
+    """Production always protects ingestion mutations; development can opt in."""
+    cfg = config or settings
+    return is_production(cfg) or bool(getattr(cfg, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False))
 
 
 def validate_security_configuration(config=None) -> None:
@@ -146,9 +148,9 @@ def validate_security_configuration(config=None) -> None:
             f"ADMIN_API_KEY must be at least {MIN_ADMIN_KEY_LENGTH} characters long."
         )
 
-    if getattr(cfg, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False) and not key:
+    if (is_production(cfg) or getattr(cfg, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False)) and not key:
         raise RuntimeError(
-            "REQUIRE_ADMIN_AUTH_FOR_INGESTION=true requires ADMIN_API_KEY to be configured. "
+            "Production or enforced ingestion administration requires ADMIN_API_KEY. "
             "Refusing to start with unauthenticated privileged endpoints."
         )
 
