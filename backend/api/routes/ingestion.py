@@ -100,7 +100,6 @@ def trigger_refresh(
     from backend.main import enforce_rate_limit, ingestion_enforcement_enabled
 
     if ingestion_enforcement_enabled():
-
         enforce_rate_limit(request, scope="ingestion:refresh")
 
     start = time.perf_counter()
