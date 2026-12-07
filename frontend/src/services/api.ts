@@ -42,11 +42,11 @@ export function hasSessionAdminKey(): boolean {
 }
 
 api.interceptors.request.use((config) => {
-  const path = (config.url ?? '').split('?')[0].replace(/^\\/+/, '');
+  const path = (config.url ?? '').split('?')[0].replace(/^\/+/, '');
   const isPrivilegedPost =
     config.method?.toLowerCase() === 'post' &&
     (path === 'ingestion/refresh' ||
-      /^integrations\\/[^/]+\\/(?:test|refresh)$/.test(path));
+      /^integrations\/[^/]+\/(?:test|refresh)$/.test(path));
 
   if (isPrivilegedPost && sessionAdminKey) {
     config.headers.set('X-Admin-Key', sessionAdminKey);
