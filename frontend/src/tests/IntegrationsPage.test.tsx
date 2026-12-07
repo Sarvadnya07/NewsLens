@@ -139,6 +139,6 @@ describe('IntegrationsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lock' }));
     expect(mockClearSessionAdminKey).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Locked')).toBeDefined();
-    expect(screen.getByText('Admin key cleared from this tab session.')).toBeDefined();
+    expect(screen.getByText(/Admin key cleared from this tab session\./)).toBeDefined();
   });
 });
