@@ -121,11 +121,11 @@ export function getRequestId(error: unknown): string | null {
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
-    const errorPath = (error.config?.url ?? '').split('?')[0].replace(/^\\/+/, '');
+    const errorPath = (error.config?.url ?? '').split('?')[0].replace(/^\/+/, '');
     if (
       error.response?.status === 401 &&
       (errorPath === 'ingestion/refresh' ||
-        /^integrations\\/[^/]+\\/(?:test|refresh)$/.test(errorPath))
+        /^integrations\/[^/]+\/(?:test|refresh)$/.test(errorPath))
     ) {
       clearAdminSessionToken();
     }
