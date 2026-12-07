@@ -266,6 +266,7 @@ def test_concurrent_ingestion_refresh_is_rejected(isolated_test_db):
     assert response.status_code == 409
     assert response.json()["code"] == "CONFLICT"
 
+
 def test_production_always_enforces_ingestion_admin_auth(isolated_test_db, monkeypatch):
     """Production must not inherit the development-only ingestion-auth opt-out."""
     monkeypatch.setattr(settings, "APP_ENV", "production")
