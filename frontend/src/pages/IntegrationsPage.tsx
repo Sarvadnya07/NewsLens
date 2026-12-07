@@ -17,7 +17,7 @@ import {
   Building2,
   Search,
 } from 'lucide-react';
-import { clearSessionAdminKey, getErrorMessage, hasSessionAdminKey, newsApi, setSessionAdminKey } from '../services/api';
+import { clearAdminSessionToken, getErrorMessage, hasAdminSessionToken, newsApi, setAdminSessionToken } from '../services/api';
 import type { ProviderStatusItem } from '../types/api';
 
 export const IntegrationsPage: React.FC = () => {
@@ -27,10 +27,10 @@ export const IntegrationsPage: React.FC = () => {
   const [testResults, setTestResults] = useState<Record<string, { status: string; message: string; success: boolean }>>({});
   const [activeRefreshProvider, setActiveRefreshProvider] = useState<string | null>(null);
   const [adminKeyInput, setAdminKeyInput] = useState('');
-  const [adminSessionActive, setAdminSessionActive] = useState(() => hasSessionAdminKey());
+  const [adminSessionActive, setAdminSessionActive] = useState(() => hasAdminSessionToken());
   const [adminFeedback, setAdminFeedback] = useState(() =>
-    hasSessionAdminKey()
-      ? 'A session key is loaded in this tab; the backend validates it on each protected request.'
+    hasAdminSessionToken()
+      ? 'A short-lived admin session is active in this tab.'
       : 'Admin controls are locked. Enter the server ADMIN_API_KEY to enable protected actions.',
   );
   const [actionError, setActionError] = useState<string | null>(null);
@@ -113,26 +113,35 @@ AMAR_UJALA_RSS_ENABLED=true`;
     setTimeout(() => setCopied(false), 2500);
   };
 
-  const handleUnlockAdminActions = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleUnlockAdminActions = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const key = adminKeyInput.trim();
     if (!key) {
       setAdminFeedback('Enter the server-side ADMIN_API_KEY first.');
       return;
     }
-    setSessionAdminKey(key);
-    setAdminKeyInput('');
-    setAdminSessionActive(true);
-    setAdminFeedback(
-      'Admin key is held in memory for this tab. The backend validates it when a protected action runs.',
-    );
+
+    setAdminFeedback('Exchanging the server key for a temporary session...');
+    try {
+      const session = await newsApi.createAdminSession(key);
+      setAdminSessionToken(session.access_token);
+      setAdminKeyInput('');
+      setAdminSessionActive(true);
+      setAdminFeedback(
+        `Temporary admin session active for ${Math.ceil(session.expires_in_seconds / 60)} minutes. The permanent key was not retained.`,
+      );
+    } catch (error) {
+      setAdminFeedback(getErrorMessage(error, 'Admin authentication failed.'));
+    }
   };
 
   const handleLockAdminActions = () => {
-    clearSessionAdminKey();
+    // Send revocation while the in-memory token is still available, then clear it locally.
+    void newsApi.revokeAdminSession().catch(() => undefined);
+    clearAdminSessionToken();
     setAdminKeyInput('');
     setAdminSessionActive(false);
-    setAdminFeedback('Admin key cleared from this tab session.');
+    setAdminFeedback('Temporary admin session revoked and cleared from this tab.');
   };
 
   if (isLoading) {
@@ -338,7 +347,7 @@ AMAR_UJALA_RSS_ENABLED=true`;
             </h2>
             <p className="text-xs text-[#64748B] mt-1">
               Provider tests and ingestion refreshes require the server ADMIN_API_KEY in production.
-              Enter it here only from a trusted HTTPS session.
+              Exchange it for a temporary session only from a trusted HTTPS session.
             </p>
           </div>
           <span
@@ -381,9 +390,9 @@ AMAR_UJALA_RSS_ENABLED=true`;
           </button>
         </form>
         <p role="status" className="text-[11px] text-[#64748B]">
-          {adminFeedback} The key is kept only in JavaScript memory, sent only with protected POST
-          requests, and cleared on page reload or when you select Lock. It is never stored in
-          localStorage or the frontend build.
+          {adminFeedback} The permanent key is sent once to the session endpoint and is not retained. A short-lived
+          session token is kept in memory, sent only with protected actions, and revoked when you
+          select Lock. It is never stored in localStorage or the frontend build.
         </p>
       </section>
 
