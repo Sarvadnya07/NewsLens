@@ -6,15 +6,19 @@ import { IntegrationsPage } from '../pages/IntegrationsPage';
 import { newsApi } from '../services/api';
 
 const {
-  mockSetSessionAdminKey,
-  mockClearSessionAdminKey,
-  mockHasSessionAdminKey,
+  mockSetAdminSessionToken,
+  mockClearAdminSessionToken,
+  mockHasAdminSessionToken,
   mockGetErrorMessage,
+  mockCreateAdminSession,
+  mockRevokeAdminSession,
 } = vi.hoisted(() => ({
-  mockSetSessionAdminKey: vi.fn(),
-  mockClearSessionAdminKey: vi.fn(),
-  mockHasSessionAdminKey: vi.fn(() => false),
+  mockSetAdminSessionToken: vi.fn(),
+  mockClearAdminSessionToken: vi.fn(),
+  mockHasAdminSessionToken: vi.fn(() => false),
   mockGetErrorMessage: vi.fn((_error: unknown, fallback = 'Something went wrong.') => fallback),
+  mockCreateAdminSession: vi.fn(),
+  mockRevokeAdminSession: vi.fn(),
 }));
 
 vi.mock('../services/api', () => ({
@@ -22,10 +26,12 @@ vi.mock('../services/api', () => ({
     getIntegrationsOverview: vi.fn(),
     testProviderConnection: vi.fn(),
     refreshProvider: vi.fn(),
+    createAdminSession: mockCreateAdminSession,
+    revokeAdminSession: mockRevokeAdminSession,
   },
-  setSessionAdminKey: mockSetSessionAdminKey,
-  clearSessionAdminKey: mockClearSessionAdminKey,
-  hasSessionAdminKey: mockHasSessionAdminKey,
+  setAdminSessionToken: mockSetAdminSessionToken,
+  clearAdminSessionToken: mockClearAdminSessionToken,
+  hasAdminSessionToken: mockHasAdminSessionToken,
   getErrorMessage: mockGetErrorMessage,
 }));
 
@@ -48,10 +54,12 @@ describe('IntegrationsPage', () => {
     vi.mocked(newsApi.getIntegrationsOverview).mockReset();
     vi.mocked(newsApi.testProviderConnection).mockReset();
     vi.mocked(newsApi.refreshProvider).mockReset();
-    mockSetSessionAdminKey.mockReset();
-    mockClearSessionAdminKey.mockReset();
-    mockHasSessionAdminKey.mockReset();
-    mockHasSessionAdminKey.mockReturnValue(false);
+    mockSetAdminSessionToken.mockReset();
+    mockClearAdminSessionToken.mockReset();
+    mockHasAdminSessionToken.mockReset();
+    mockHasAdminSessionToken.mockReturnValue(false);
+    mockCreateAdminSession.mockReset();
+    mockRevokeAdminSession.mockReset();
     mockGetErrorMessage.mockReset();
     mockGetErrorMessage.mockImplementation(
       (_error: unknown, fallback = 'Something went wrong.') => fallback,
@@ -112,7 +120,7 @@ describe('IntegrationsPage', () => {
     expect(screen.queryByText(/Bearer [a-zA-Z0-9]/i)).toBeNull();
   });
 
-  it('keeps the admin key in the tab session and supports explicitly locking it', async () => {
+  it('exchanges the permanent key for a temporary session and revokes it when locked', async () => {
     vi.mocked(newsApi.getIntegrationsOverview).mockResolvedValueOnce({
       total_registered: 0,
       configured_count: 0,
@@ -121,6 +129,12 @@ describe('IntegrationsPage', () => {
       awaiting_credentials_count: 0,
       providers: [],
     });
+    mockCreateAdminSession.mockResolvedValue({
+      access_token: 'temporary-session-token',
+      token_type: 'admin-session',
+      expires_in_seconds: 900,
+    });
+    mockRevokeAdminSession.mockResolvedValue({ revoked: true });
 
     renderPage();
 
@@ -129,16 +143,18 @@ describe('IntegrationsPage', () => {
     fireEvent.change(keyInput, { target: { value: 'test-admin-secret-value' } });
     fireEvent.click(screen.getByRole('button', { name: 'Enable admin actions' }));
 
-    expect(mockSetSessionAdminKey).toHaveBeenCalledWith('test-admin-secret-value');
+    expect(mockCreateAdminSession).toHaveBeenCalledWith('test-admin-secret-value');
+    expect(mockSetAdminSessionToken).toHaveBeenCalledWith('temporary-session-token');
     expect((keyInput as HTMLInputElement).value).toBe('');
-    expect(screen.getByText('Session key loaded')).toBeDefined();
+    expect(await screen.findByText(/Temporary admin session active for 15 minutes/)).toBeDefined();
     expect(
-      screen.getByText(/kept only in JavaScript memory, sent only with protected POST requests/i),
+      screen.getByText(/permanent key is sent once to the session endpoint and is not retained/i),
     ).toBeDefined();
 
     fireEvent.click(screen.getByRole('button', { name: 'Lock' }));
-    expect(mockClearSessionAdminKey).toHaveBeenCalledTimes(1);
+    expect(mockRevokeAdminSession).toHaveBeenCalledTimes(1);
+    expect(mockClearAdminSessionToken).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Locked')).toBeDefined();
-    expect(screen.getByText(/Admin key cleared from this tab session\./)).toBeDefined();
+    expect(screen.getByText(/Temporary admin session revoked and cleared from this tab\./)).toBeDefined();
   });
 });
