@@ -6,6 +6,7 @@ from typing import Iterator
 from fastapi import APIRouter, Depends, Request
 
 from backend.api.dependencies import get_news_service
+from backend.config import settings
 from backend.api.errors import NewsLensAPIException
 from backend.schemas.common import APIResponse
 from backend.schemas.ingestion import (
