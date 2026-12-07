@@ -78,6 +78,14 @@ jobs:
       - name: Run Pytest suite
         run: pytest tests/ -q
 
+      - name: Validate production Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+
+      - name: Build production Docker images
+        run: docker compose build --pull
+
   frontend:
     name: Frontend Typecheck, Tests & Build
     runs-on: ubuntu-latest
