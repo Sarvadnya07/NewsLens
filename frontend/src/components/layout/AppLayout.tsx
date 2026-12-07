@@ -13,7 +13,7 @@ import {
   Monitor,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { newsApi } from '../../services/api';
+import { getErrorMessage, newsApi } from '../../services/api';
 import { NewsLensLogo } from '../ui/NewsLensLogo';
 
 const navItems = [
@@ -201,6 +201,14 @@ export const AppLayout: React.FC = () => {
             <RotateCw className={`w-3.5 h-3.5 ${syncMutation.isPending ? 'animate-spin' : ''}`} />
             {syncMutation.isPending ? 'Syncing...' : 'Sync Data Feeds'}
           </button>
+          {syncMutation.isError && (
+            <p role="alert" className="mt-2 text-[11px] leading-snug text-rose-300">
+              {getErrorMessage(
+                syncMutation.error,
+                'Feed synchronization failed. Check admin access and API availability.',
+              )}
+            </p>
+          )}
         </div>
       </aside>
 
