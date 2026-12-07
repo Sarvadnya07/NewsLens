@@ -4,6 +4,13 @@ export interface APIResponse<T> {
   message?: string;
 }
 
+/** Opaque, short-lived browser session returned after admin-key exchange. */
+export interface AdminSessionResponse {
+  access_token: string;
+  token_type: 'admin-session';
+  expires_in_seconds: number;
+}
+
 /** Runtime readiness reported by the backend, not a static deployment claim. */
 export interface ReadinessStatus {
   ready: boolean;
