@@ -325,41 +325,7 @@ class NewsDataClient:
                         error_message=reason,
                     )
 
-            # Build query parameters per profile
-            base_params: Dict[str, Any] = {}
-
-            if profile == PROFILE_INDIA_PUBLISHERS:
-                base_params["country"] = "in"
-                if language:
-                    base_params["language"] = language.strip().lower()
-                if query and query.strip():
-                    validated_q = build_newsdata_query(q=query.strip())
-                    base_params.update(validated_q)
-
-            elif profile == PROFILE_GLOBAL_LATEST:
-                # Global query behavior: No country='in' restriction
-                if language:
-                    base_params["language"] = language.strip().lower()
-                else:
-                    base_params["language"] = "en"
-                if query and query.strip():
-                    validated_q = build_newsdata_query(q=query.strip())
-                    base_params.update(validated_q)
-
-            elif profile == PROFILE_INDIA_GLOBAL_COVERAGE:
-                # International outlets reporting about India:
-                # Exclude domestic Indian newsrooms using NewsData.io's excludecountry parameter
-                base_params["excludecountry"] = "in"
-                search_term = query.strip() if query and query.strip() else "India"
-                validated_q = build_newsdata_query(q=search_term)
-                base_params.update(validated_q)
-                if language:
-                    base_params["language"] = language.strip().lower()
-                else:
-                    base_params["language"] = "en"
-
-            if category and category.strip():
-                base_params["category"] = category.strip().lower()
+            base_params = self._build_profile_params(profile, query, language, category)
 
             # Pagination controls
             page_budget = min(max(max_pages, 1), self.max_pages_per_run)
@@ -569,6 +535,93 @@ class NewsDataClient:
             max_pages=1,
         )
 
+    @staticmethod
+    def _build_profile_params(
+        profile: str,
+        query: Optional[str],
+        language: Optional[str],
+        category: Optional[str],
+    ) -> Dict[str, Any]:
+        """Builds NewsData.io query parameters for a validated discovery profile."""
+        params: Dict[str, Any] = {}
+        if profile == PROFILE_INDIA_PUBLISHERS:
+            params["country"] = "in"
+            if language:
+                params["language"] = language.strip().lower()
+            if query and query.strip():
+                params.update(build_newsdata_query(q=query.strip()))
+        elif profile == PROFILE_GLOBAL_LATEST:
+            params["language"] = language.strip().lower() if language else "en"
+            if query and query.strip():
+                params.update(build_newsdata_query(q=query.strip()))
+        elif profile == PROFILE_INDIA_GLOBAL_COVERAGE:
+            params["excludecountry"] = "in"
+            search_term = query.strip() if query and query.strip() else "India"
+            params.update(build_newsdata_query(q=search_term))
+            params["language"] = language.strip().lower() if language else "en"
+
+        if category and category.strip():
+            params["category"] = category.strip().lower()
+        return params
+
+    @staticmethod
+    def _classify_http_response(resp: requests.Response) -> Optional[Dict[str, Any]]:
+        """Classifies non-200 NewsData.io responses; returns None when status is 200."""
+        code = resp.status_code
+        if not isinstance(code, int):
+            try:
+                code = int(code)
+            except (TypeError, ValueError):
+                code = 0
+
+        if code == 200:
+            return None
+        if code == 429:
+            body = _safe_json(resp)
+            quota_hint = _looks_like_quota_exhaustion(body)
+            return {
+                "status": STATUS_QUOTA_EXCEEDED if quota_hint else STATUS_RATE_LIMITED,
+                "http_status": 429,
+                "error_message": (
+                    "NewsData.io account quota exhausted (HTTP 429)."
+                    if quota_hint
+                    else "NewsData.io rate limit reached (HTTP 429). Please wait before retrying."
+                ),
+            }
+        if code == 401:
+            return {
+                "status": STATUS_AUTH_FAILED,
+                "http_status": code,
+                "error_message": "NewsData.io rejected the API key (HTTP 401). Check NEWSDATA_API_KEY.",
+            }
+        if code == 403:
+            return {
+                "status": STATUS_FORBIDDEN,
+                "http_status": code,
+                "error_message": (
+                    "NewsData.io refused access to this endpoint/plan (HTTP 403). "
+                    "The key is valid but lacks permission."
+                ),
+            }
+        if code in (400, 422):
+            detail = _provider_error_message(_safe_json(resp))
+            return {
+                "status": STATUS_INVALID_REQUEST,
+                "http_status": code,
+                "error_message": f"NewsData.io rejected the request (HTTP {code}).{detail}",
+            }
+        if code >= 500:
+            return {
+                "status": STATUS_PROVIDER_UNAVAILABLE,
+                "http_status": code,
+                "error_message": f"NewsData.io server error (HTTP {code}).",
+            }
+        return {
+            "status": STATUS_PROVIDER_UNAVAILABLE,
+            "http_status": code,
+            "error_message": f"NewsData.io returned HTTP {code}.",
+        }
+
     def _execute_request(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Executes a single HTTP GET request against NewsData.io with secure headers."""
         headers = {
@@ -623,66 +676,11 @@ class NewsDataClient:
                 "error_message": last_error_msg or "Failed to connect to NewsData.io.",
             }
 
-        code = resp.status_code
-        if not isinstance(code, int):
-            try:
-                code = int(code)
-            except (TypeError, ValueError):
-                code = 0
+        non_200 = self._classify_http_response(resp)
+        if non_200 is not None:
+            return non_200
 
-        # 429 is either a burst limit or an exhausted account quota. The body
-        # distinguishes them; without it we must not claim quota exhaustion.
-        if code == 429:
-            body = _safe_json(resp)
-            quota_hint = _looks_like_quota_exhaustion(body)
-            return {
-                "status": STATUS_QUOTA_EXCEEDED if quota_hint else STATUS_RATE_LIMITED,
-                "http_status": 429,
-                "error_message": (
-                    "NewsData.io account quota exhausted (HTTP 429)."
-                    if quota_hint
-                    else "NewsData.io rate limit reached (HTTP 429). Please wait before retrying."
-                ),
-            }
-
-        # 401 = the key is wrong or revoked; 403 = the key is valid but this
-        # plan/endpoint is not permitted. Different fixes, so different states.
-        if code == 401:
-            return {
-                "status": STATUS_AUTH_FAILED,
-                "http_status": code,
-                "error_message": "NewsData.io rejected the API key (HTTP 401). Check NEWSDATA_API_KEY.",
-            }
-        if code == 403:
-            return {
-                "status": STATUS_FORBIDDEN,
-                "http_status": code,
-                "error_message": (
-                    "NewsData.io refused access to this endpoint/plan (HTTP 403). "
-                    "The key is valid but lacks permission."
-                ),
-            }
-        if code in (400, 422):
-            body = _safe_json(resp)
-            detail = _provider_error_message(body)
-            return {
-                "status": STATUS_INVALID_REQUEST,
-                "http_status": code,
-                "error_message": f"NewsData.io rejected the request (HTTP {code}).{detail}",
-            }
-        if code >= 500:
-            return {
-                "status": STATUS_PROVIDER_UNAVAILABLE,
-                "http_status": code,
-                "error_message": f"NewsData.io server error (HTTP {code}).",
-            }
-        if code != 200:
-            return {
-                "status": STATUS_PROVIDER_UNAVAILABLE,
-                "http_status": code,
-                "error_message": f"NewsData.io returned HTTP {code}.",
-            }
-
+        code = int(getattr(resp, "status_code", 200) or 200)
         try:
             data = transport.read_bounded_json(resp)
         except transport.ResponseTooLarge:
@@ -743,6 +741,109 @@ class NewsDataClient:
             "nextPage": data.get("nextPage"),
         }
 
+    @staticmethod
+    def _resolve_publisher_country(raw_country: Any, discovery_profile: str) -> Optional[str]:
+        candidate: Optional[str] = None
+        if isinstance(raw_country, list) and raw_country:
+            candidate = str(raw_country[0]).strip().lower()
+        elif isinstance(raw_country, str) and raw_country.strip():
+            candidate = raw_country.strip().lower()
+
+        if candidate:
+            return COUNTRY_NAME_TO_CODE.get(
+                candidate,
+                candidate.upper() if len(candidate) == 2 else candidate.title(),
+            )
+        return "IN" if discovery_profile == PROFILE_INDIA_PUBLISHERS else None
+
+    @staticmethod
+    def _resolve_language_code(raw_lang: Any) -> str:
+        if isinstance(raw_lang, list) and raw_lang:
+            lang_str = str(raw_lang[0]).lower()
+        elif isinstance(raw_lang, str) and raw_lang:
+            lang_str = raw_lang.strip().lower()
+        else:
+            lang_str = "en"
+        return LANGUAGE_MAP.get(lang_str, lang_str[:2] if len(lang_str) >= 2 else "en")
+
+    def _normalize_single_item(
+        self,
+        item: Dict[str, Any],
+        discovery_profile: str,
+        query_used: str,
+        now_iso: str,
+    ) -> Optional[NormalizedArticle]:
+        raw_link = (item.get("link") or "").strip()
+        clean_url = canonicalize_url(raw_link) if raw_link else ""
+        title = (item.get("title") or "").strip()
+        if not title and not clean_url:
+            return None
+
+        if clean_url:
+            art_id = hashlib.sha256(clean_url.encode("utf-8")).hexdigest()[:16]
+        elif item.get("article_id"):
+            art_id = hashlib.sha256(str(item["article_id"]).encode("utf-8")).hexdigest()[:16]
+        else:
+            art_id = hashlib.sha256(title.encode("utf-8")).hexdigest()[:16]
+
+        publisher = (
+            item.get("source_name")
+            or item.get("source_id")
+            or (clean_url.split("//")[-1].split("/")[0] if clean_url else "NewsData Publisher")
+        ).strip()
+        publisher_country = self._resolve_publisher_country(item.get("country"), discovery_profile)
+        scope_map = {
+            PROFILE_INDIA_PUBLISHERS: ("domestic_publishers", "india_domestic"),
+            PROFILE_INDIA_GLOBAL_COVERAGE: ("international_on_india", "india_search"),
+        }
+        discovery_scope, discovery_subject = scope_map.get(
+            discovery_profile, ("global_discovery", "general")
+        )
+        lang_code = self._resolve_language_code(item.get("language"))
+        summary_text = (item.get("description") or "").strip()
+        if not summary_text and item.get("content"):
+            summary_text = str(item["content"]).strip()[:400]
+
+        metadata: Dict[str, Any] = {
+            "article_id": item.get("article_id"),
+            "source_id": item.get("source_id"),
+            "source_priority": item.get("source_priority"),
+            "category": item.get("category"),
+            "creator": item.get("creator"),
+            "keywords": item.get("keywords"),
+            "image_url": item.get("image_url"),
+            "video_url": item.get("video_url"),
+            "sentiment": item.get("sentiment"),
+            "sentiment_stats": item.get("sentiment_stats"),
+            "ai_tag": item.get("ai_tag"),
+            "ai_region": item.get("ai_region"),
+            "ai_org": item.get("ai_org"),
+            "ai_summary": item.get("ai_summary"),
+            "duplicate": item.get("duplicate"),
+            "source_url": item.get("source_url"),
+            "source_icon": item.get("source_icon"),
+            "discovery_profile": discovery_profile,
+            "discovery_scope": discovery_scope,
+            "discovery_subject": discovery_subject,
+            "publisher_country": publisher_country,
+            "story_geography": None,
+        }
+        return NormalizedArticle(
+            id=art_id,
+            title=title or "Untitled",
+            url=clean_url,
+            publisher=publisher,
+            published_at=item.get("pubDate") or "",
+            ingested_at=now_iso,
+            source_type="newsdata",
+            summary=summary_text,
+            language=lang_code,
+            country=publisher_country,
+            query=query_used,
+            raw_metadata=metadata,
+            origin="newsdata",
+        )
+
     def _normalize_items(
         self,
         raw_items: List[Dict[str, Any]],
@@ -752,125 +853,12 @@ class NewsDataClient:
         """Normalizes NewsData.io items with strict metadata separation."""
         now_iso = datetime.now(timezone.utc).isoformat()
         normalized: List[NormalizedArticle] = []
-
         for item in raw_items:
             if not isinstance(item, dict):
                 continue
-
-            raw_link = (item.get("link") or "").strip()
-            clean_url = canonicalize_url(raw_link) if raw_link else ""
-            title = (item.get("title") or "").strip()
-
-            if not title and not clean_url:
-                continue
-
-            # Deterministic ID derivation: SHA-256 of canonical URL
-            if clean_url:
-                art_id = hashlib.sha256(clean_url.encode("utf-8")).hexdigest()[:16]
-            elif item.get("article_id"):
-                art_id = hashlib.sha256(str(item["article_id"]).encode("utf-8")).hexdigest()[:16]
-            else:
-                art_id = hashlib.sha256(title.encode("utf-8")).hexdigest()[:16]
-
-            # Actual publisher name
-            publisher = (
-                item.get("source_name")
-                or item.get("source_id")
-                or (clean_url.split("//")[-1].split("/")[0] if clean_url else "NewsData Publisher")
-            ).strip()
-
-            pub_date = item.get("pubDate") or ""
-
-            # Publisher country: Country where newsroom is based
-            raw_country = item.get("country")
-            country_candidate: Optional[str] = None
-            if isinstance(raw_country, list) and raw_country:
-                country_candidate = str(raw_country[0]).strip().lower()
-            elif isinstance(raw_country, str) and raw_country.strip():
-                country_candidate = raw_country.strip().lower()
-
-            if country_candidate:
-                publisher_country = COUNTRY_NAME_TO_CODE.get(
-                    country_candidate,
-                    country_candidate.upper()
-                    if len(country_candidate) == 2
-                    else country_candidate.title(),
-                )
-            elif discovery_profile == PROFILE_INDIA_PUBLISHERS:
-                publisher_country = "IN"
-            else:
-                publisher_country = None  # Explicitly unknown, do NOT fabricate 'GLOBAL' or 'INTL'
-
-            # Query discovery semantics (context of the API request, NOT the article content)
-            if discovery_profile == PROFILE_INDIA_PUBLISHERS:
-                discovery_scope = "domestic_publishers"
-                discovery_subject = "india_domestic"
-            elif discovery_profile == PROFILE_INDIA_GLOBAL_COVERAGE:
-                discovery_scope = "international_on_india"
-                discovery_subject = "india_search"
-            else:
-                discovery_scope = "global_discovery"
-                discovery_subject = "general"
-
-            # Language normalization
-            raw_lang = item.get("language")
-            if isinstance(raw_lang, list) and raw_lang:
-                lang_str = str(raw_lang[0]).lower()
-            elif isinstance(raw_lang, str) and raw_lang:
-                lang_str = raw_lang.strip().lower()
-            else:
-                lang_str = "en"
-            lang_code = LANGUAGE_MAP.get(lang_str, lang_str[:2] if len(lang_str) >= 2 else "en")
-
-            # Description / content summary
-            summary_text = (item.get("description") or "").strip()
-            if not summary_text and item.get("content"):
-                summary_text = str(item["content"]).strip()[:400]
-
-            # Detailed metadata preservation
-            metadata: Dict[str, Any] = {
-                "article_id": item.get("article_id"),
-                "source_id": item.get("source_id"),
-                "source_priority": item.get("source_priority"),
-                "category": item.get("category"),
-                "creator": item.get("creator"),
-                "keywords": item.get("keywords"),
-                "image_url": item.get("image_url"),
-                "video_url": item.get("video_url"),
-                "sentiment": item.get("sentiment"),
-                "sentiment_stats": item.get("sentiment_stats"),
-                "ai_tag": item.get("ai_tag"),
-                "ai_region": item.get("ai_region"),
-                "ai_org": item.get("ai_org"),
-                "ai_summary": item.get("ai_summary"),
-                "duplicate": item.get("duplicate"),
-                "source_url": item.get("source_url"),
-                "source_icon": item.get("source_icon"),
-                "discovery_profile": discovery_profile,
-                "discovery_scope": discovery_scope,
-                "discovery_subject": discovery_subject,
-                "publisher_country": publisher_country,
-                "story_geography": None,  # Story geography is unknown unless extracted/corroborated
-            }
-
-            normalized.append(
-                NormalizedArticle(
-                    id=art_id,
-                    title=title or "Untitled",
-                    url=clean_url,
-                    publisher=publisher,
-                    published_at=pub_date,
-                    ingested_at=now_iso,
-                    source_type="newsdata",
-                    summary=summary_text,
-                    language=lang_code,
-                    country=publisher_country,
-                    query=query_used,
-                    raw_metadata=metadata,
-                    origin="newsdata",
-                )
-            )
-
+            art = self._normalize_single_item(item, discovery_profile, query_used, now_iso)
+            if art is not None:
+                normalized.append(art)
         return normalized
 
     def test_upstream_connectivity(self, api_key: Optional[str] = None) -> Dict[str, Any]:

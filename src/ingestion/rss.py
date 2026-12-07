@@ -211,51 +211,31 @@ class RssIngestionService:
         result = self.fetch_feed_result(source_name, feed_url, language=language)
         return result.articles
 
-    def fetch_feed_result(
-        self, source_name: str, feed_url: str, language: str = "en"
+    @staticmethod
+    def _error_result(
+        source_id: str,
+        source_name: str,
+        status: str,
+        start_time: float,
+        error_message: str,
+        http_status: Optional[int] = None,
     ) -> ProviderFetchResult:
-        """Downloads and parses a feed with bounded HTTP streaming and error classification."""
-        start_time = time.perf_counter()
-        source_id = f"rss_{hashlib.sha256(feed_url.encode('utf-8')).hexdigest()[:10]}"
-
-        language = self.feed_languages.get(source_name, language) or "en"
-
-        # Validate URL scheme upfront
-        if not _is_safe_redirect(feed_url):
-            return ProviderFetchResult(
-                source_id=source_id,
-                source_name=source_name,
-                source_type="rss",
-                status=STATUS_INVALID_RESPONSE,
-                articles=[],
-                items_count=0,
-                duration_ms=0.0,
-                error_message="Disallowed URL scheme or network target.",
-            )
-
-        # Check if feedparser is mocked / patched in test environment
-        is_mocked = type(feedparser.parse).__name__ in ("MagicMock", "Mock") or hasattr(
-            feedparser.parse, "mock"
+        return ProviderFetchResult(
+            source_id=source_id,
+            source_name=source_name,
+            source_type="rss",
+            status=status,
+            articles=[],
+            items_count=0,
+            duration_ms=(time.perf_counter() - start_time) * 1000,
+            error_message=error_message,
+            http_status=http_status,
         )
-        if is_mocked:
-            try:
-                parsed = feedparser.parse(feed_url, request_headers={"User-Agent": _USER_AGENT})
-                return self._parse_feed_entries(
-                    parsed, source_id, source_name, feed_url, start_time, language=language
-                )
-            except Exception as e:
-                logger.warning("Feedparser mock raised: %s", e)
-                return ProviderFetchResult(
-                    source_id=source_id,
-                    source_name=source_name,
-                    source_type="rss",
-                    status=STATUS_INVALID_RESPONSE,
-                    articles=[],
-                    items_count=0,
-                    duration_ms=(time.perf_counter() - start_time) * 1000,
-                    error_message=f"Mock error: {e}",
-                )
 
+    def _fetch_feed_bytes(
+        self, source_id: str, source_name: str, feed_url: str, start_time: float
+    ) -> tuple[Optional[bytearray], Optional[ProviderFetchResult]]:
+        """Downloads bounded RSS XML bytes with redirect, 304 cache, and content-type guards."""
         content_bytes = bytearray()
         new_etag: Optional[str] = None
         new_last_modified: Optional[str] = None
@@ -269,6 +249,7 @@ class RssIngestionService:
                 request_headers["If-None-Match"] = str(cache_entry["etag"])
             if cache_entry.get("last_modified"):
                 request_headers["If-Modified-Since"] = str(cache_entry["last_modified"])
+
         try:
             session = transport.get_session()
             session.max_redirects = _MAX_REDIRECTS
@@ -279,43 +260,35 @@ class RssIngestionService:
                 headers=request_headers,
                 allow_redirects=True,
             ) as resp:
-                # Validate redirect history (prevent hopping to internal resources)
                 for hop in getattr(resp, "history", []) or []:
                     hop_url = str(getattr(hop, "url", "") or "")
                     if hop_url and not _is_safe_redirect(hop_url):
-                        return ProviderFetchResult(
-                            source_id=source_id,
-                            source_name=source_name,
-                            source_type="rss",
-                            status=STATUS_INVALID_RESPONSE,
-                            articles=[],
-                            items_count=0,
-                            duration_ms=(time.perf_counter() - start_time) * 1000,
-                            error_message="Redirected to disallowed target.",
+                        return None, self._error_result(
+                            source_id,
+                            source_name,
+                            STATUS_INVALID_RESPONSE,
+                            start_time,
+                            "Redirected to disallowed target.",
                         )
 
                 final_url = str(resp.url) if resp.url else feed_url
                 if not _is_safe_redirect(final_url):
-                    return ProviderFetchResult(
-                        source_id=source_id,
-                        source_name=source_name,
-                        source_type="rss",
-                        status=STATUS_INVALID_RESPONSE,
-                        articles=[],
-                        items_count=0,
-                        duration_ms=(time.perf_counter() - start_time) * 1000,
-                        error_message="Redirected to disallowed target.",
+                    return None, self._error_result(
+                        source_id,
+                        source_name,
+                        STATUS_INVALID_RESPONSE,
+                        start_time,
+                        "Redirected to disallowed target.",
                     )
 
                 if resp.status_code == 304:
-                    # The feed is unchanged: a successful, empty fetch.
                     self._store_validators(
                         feed_url,
                         transport.header_value(resp, "ETag"),
                         transport.header_value(resp, "Last-Modified"),
                         status=304,
                     )
-                    return ProviderFetchResult(
+                    return None, ProviderFetchResult(
                         source_id=source_id,
                         source_name=source_name,
                         source_type="rss",
@@ -329,45 +302,33 @@ class RssIngestionService:
                     )
 
                 if resp.status_code == 429:
-                    return ProviderFetchResult(
-                        source_id=source_id,
-                        source_name=source_name,
-                        source_type="rss",
-                        status=STATUS_RATE_LIMITED,
-                        articles=[],
-                        items_count=0,
-                        duration_ms=(time.perf_counter() - start_time) * 1000,
-                        error_message="Feed rate-limited (HTTP 429).",
+                    return None, self._error_result(
+                        source_id,
+                        source_name,
+                        STATUS_RATE_LIMITED,
+                        start_time,
+                        "Feed rate-limited (HTTP 429).",
                         http_status=429,
                     )
 
                 if resp.status_code != 200:
-                    return ProviderFetchResult(
-                        source_id=source_id,
-                        source_name=source_name,
-                        source_type="rss",
-                        status=STATUS_PROVIDER_UNAVAILABLE,
-                        articles=[],
-                        items_count=0,
-                        duration_ms=(time.perf_counter() - start_time) * 1000,
-                        error_message=f"Feed returned HTTP {resp.status_code}.",
+                    return None, self._error_result(
+                        source_id,
+                        source_name,
+                        STATUS_PROVIDER_UNAVAILABLE,
+                        start_time,
+                        f"Feed returned HTTP {resp.status_code}.",
                         http_status=resp.status_code,
                     )
 
-                # A 200 carrying an HTML page is usually a paywall, consent or
-                # block page. Parsing it would yield "0 articles", which is
-                # indistinguishable from a genuinely empty feed.
                 declared = transport.content_type_of(resp)
                 if declared and not _looks_like_feed_type(declared):
-                    return ProviderFetchResult(
-                        source_id=source_id,
-                        source_name=source_name,
-                        source_type="rss",
-                        status=STATUS_INVALID_RESPONSE,
-                        articles=[],
-                        items_count=0,
-                        duration_ms=(time.perf_counter() - start_time) * 1000,
-                        error_message=(f"Feed returned '{declared}' instead of syndication XML."),
+                    return None, self._error_result(
+                        source_id,
+                        source_name,
+                        STATUS_INVALID_RESPONSE,
+                        start_time,
+                        f"Feed returned '{declared}' instead of syndication XML.",
                         http_status=resp.status_code,
                     )
 
@@ -380,32 +341,45 @@ class RssIngestionService:
                                 source_name,
                                 self.max_bytes,
                             )
-                            return ProviderFetchResult(
-                                source_id=source_id,
-                                source_name=source_name,
-                                source_type="rss",
-                                status=STATUS_INVALID_RESPONSE,
-                                articles=[],
-                                items_count=0,
-                                duration_ms=(time.perf_counter() - start_time) * 1000,
-                                error_message="Feed exceeded maximum response size limit (5MB).",
+                            return None, self._error_result(
+                                source_id,
+                                source_name,
+                                STATUS_INVALID_RESPONSE,
+                                start_time,
+                                "Feed exceeded maximum response size limit (5MB).",
                             )
 
                 new_etag = transport.header_value(resp, "ETag")
                 new_last_modified = transport.header_value(resp, "Last-Modified")
-
         except requests.exceptions.Timeout as e:
-            return ProviderFetchResult(
-                source_id=source_id,
-                source_name=source_name,
-                source_type="rss",
-                status=STATUS_TIMEOUT,
-                articles=[],
-                items_count=0,
-                duration_ms=(time.perf_counter() - start_time) * 1000,
-                error_message=f"Connection timed out: {e}",
+            return None, self._error_result(
+                source_id, source_name, STATUS_TIMEOUT, start_time, f"Connection timed out: {e}"
             )
         except requests.exceptions.TooManyRedirects:
+            return None, self._error_result(
+                source_id, source_name, STATUS_INVALID_RESPONSE, start_time, "Too many redirects."
+            )
+        except (requests.exceptions.ConnectionError, requests.exceptions.RequestException) as e:
+            return None, self._error_result(
+                source_id,
+                source_name,
+                STATUS_PROVIDER_UNAVAILABLE,
+                start_time,
+                f"Network error: {e}",
+            )
+
+        self._store_validators(feed_url, new_etag, new_last_modified, status=200)
+        return content_bytes, None
+
+    def fetch_feed_result(
+        self, source_name: str, feed_url: str, language: str = "en"
+    ) -> ProviderFetchResult:
+        """Downloads and parses a feed with bounded HTTP streaming and error classification."""
+        start_time = time.perf_counter()
+        source_id = f"rss_{hashlib.sha256(feed_url.encode('utf-8')).hexdigest()[:10]}"
+        language = self.feed_languages.get(source_name, language) or "en"
+
+        if not _is_safe_redirect(feed_url):
             return ProviderFetchResult(
                 source_id=source_id,
                 source_name=source_name,
@@ -413,24 +387,31 @@ class RssIngestionService:
                 status=STATUS_INVALID_RESPONSE,
                 articles=[],
                 items_count=0,
-                duration_ms=(time.perf_counter() - start_time) * 1000,
-                error_message="Too many redirects.",
-            )
-        except (requests.exceptions.ConnectionError, requests.exceptions.RequestException) as e:
-            return ProviderFetchResult(
-                source_id=source_id,
-                source_name=source_name,
-                source_type="rss",
-                status=STATUS_PROVIDER_UNAVAILABLE,
-                articles=[],
-                items_count=0,
-                duration_ms=(time.perf_counter() - start_time) * 1000,
-                error_message=f"Network error: {e}",
+                duration_ms=0.0,
+                error_message="Disallowed URL scheme or network target.",
             )
 
-        self._store_validators(feed_url, new_etag, new_last_modified, status=200)
+        is_mocked = type(feedparser.parse).__name__ in ("MagicMock", "Mock") or hasattr(
+            feedparser.parse, "mock"
+        )
+        if is_mocked:
+            try:
+                parsed = feedparser.parse(feed_url, request_headers={"User-Agent": _USER_AGENT})
+                return self._parse_feed_entries(
+                    parsed, source_id, source_name, feed_url, start_time, language=language
+                )
+            except Exception as e:
+                logger.warning("Feedparser mock raised: %s", e)
+                return self._error_result(
+                    source_id, source_name, STATUS_INVALID_RESPONSE, start_time, f"Mock error: {e}"
+                )
 
-        # XML entity expansion & XXE defense
+        content_bytes, early_result = self._fetch_feed_bytes(
+            source_id, source_name, feed_url, start_time
+        )
+        if early_result is not None:
+            return early_result
+
         if content_bytes:
             lower_head = bytes(content_bytes[:2048]).lower()
             if b"<!entity" in lower_head or b"<!doctype" in lower_head:
@@ -443,32 +424,26 @@ class RssIngestionService:
                     logger.warning(
                         "Disallowed XML entity / DTD detected in %s: %s", source_name, exc
                     )
-                    return ProviderFetchResult(
-                        source_id=source_id,
-                        source_name=source_name,
-                        source_type="rss",
-                        status=STATUS_INVALID_RESPONSE,
-                        articles=[],
-                        items_count=0,
-                        duration_ms=(time.perf_counter() - start_time) * 1000,
-                        error_message=f"Disallowed XML entity declaration or DTD: {exc}",
+                    return self._error_result(
+                        source_id,
+                        source_name,
+                        STATUS_INVALID_RESPONSE,
+                        start_time,
+                        f"Disallowed XML entity declaration or DTD: {exc}",
                     )
                 except Exception:
                     pass
 
         try:
-            parsed = feedparser.parse(bytes(content_bytes))
+            parsed = feedparser.parse(bytes(content_bytes or b""))
         except Exception as e:
             logger.warning("Feedparser failed for %s: %s", source_name, str(e))
-            return ProviderFetchResult(
-                source_id=source_id,
-                source_name=source_name,
-                source_type="rss",
-                status=STATUS_INVALID_RESPONSE,
-                articles=[],
-                items_count=0,
-                duration_ms=(time.perf_counter() - start_time) * 1000,
-                error_message=f"XML parsing failed: {e}",
+            return self._error_result(
+                source_id,
+                source_name,
+                STATUS_INVALID_RESPONSE,
+                start_time,
+                f"XML parsing failed: {e}",
             )
 
         return self._parse_feed_entries(

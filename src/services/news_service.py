@@ -183,21 +183,27 @@ class NewsLensService:
         result_obj.duplicates_seen = duplicate_count
         return result_obj
 
-    def refresh_gdelt(self, query: str = "India", max_records: int = 25) -> ProviderFetchResult:
-        """Fetches latest articles from GDELT Doc API and updates canonical provider status."""
-        result = self.gdelt.fetch_articles(keyword=query.strip(), max_records=max_records)
+    def _upsert_provider_result(
+        self,
+        result: ProviderFetchResult,
+        *,
+        source_name: str,
+        source_type: str,
+        is_active: int,
+    ) -> ProviderFetchResult:
+        """Persists fetched provider articles, source telemetry, and invalidates cluster cache."""
         detail = self.db.upsert_articles_detailed(
             result.articles,
             status_rows=[
                 {
-                    "source_name": CANONICAL_GDELT_NAME,
-                    "source_type": "gdelt",
+                    "source_name": source_name,
+                    "source_type": source_type,
                     "status": result.status,
                     "items_fetched": result.items_count,
                     "error_message": result.error_message,
                     "http_status": result.http_status,
                     "latency_ms": result.duration_ms,
-                    "is_active": 1 if self.gdelt.enabled else 0,
+                    "is_active": is_active,
                 }
             ],
         )
@@ -208,6 +214,16 @@ class NewsLensService:
         if detail.inserted > 0:
             self.invalidate_clusters_cache()
         return result
+
+    def refresh_gdelt(self, query: str = "India", max_records: int = 25) -> ProviderFetchResult:
+        """Fetches latest articles from GDELT Doc API and updates canonical provider status."""
+        result = self.gdelt.fetch_articles(keyword=query.strip(), max_records=max_records)
+        return self._upsert_provider_result(
+            result,
+            source_name=CANONICAL_GDELT_NAME,
+            source_type="gdelt",
+            is_active=1 if self.gdelt.enabled else 0,
+        )
 
     def search_gdelt(self, query: str, max_records: int = 25) -> ProviderFetchResult:
         """Queries GDELT Doc API for Indian news topic and persists results."""
@@ -245,28 +261,12 @@ class NewsLensService:
             category=category,
             max_pages=max_pages,
         )
-        detail = self.db.upsert_articles_detailed(
-            result.articles,
-            status_rows=[
-                {
-                    "source_name": CANONICAL_NEWSDATA_NAME,
-                    "source_type": "newsdata",
-                    "status": result.status,
-                    "items_fetched": result.items_count,
-                    "error_message": result.error_message,
-                    "http_status": result.http_status,
-                    "latency_ms": result.duration_ms,
-                    "is_active": 1 if self.newsdata.is_configured else 0,
-                }
-            ],
+        return self._upsert_provider_result(
+            result,
+            source_name=CANONICAL_NEWSDATA_NAME,
+            source_type="newsdata",
+            is_active=1 if self.newsdata.is_configured else 0,
         )
-        result.new_items_inserted = detail.inserted
-        result.updated_records = detail.updated
-        result.duplicate_records += detail.duplicates
-        result.invalid_records += detail.invalid
-        if detail.inserted > 0:
-            self.invalidate_clusters_cache()
-        return result
 
     def get_newsdata_quota(self) -> Dict[str, Any]:
         """Returns quota usage telemetry for NewsData.io."""

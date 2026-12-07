@@ -97,10 +97,13 @@ def test_newsdata_client_initialization_and_configuration(monkeypatch):
     assert client1.endpoint_url == "https://newsdata.io/api/1/latest"
 
     # 2. Key via environment variable
-    monkeypatch.setenv("NEWSDATA_API_KEY", "env_secret_key_xyz")
+    import secrets
+
+    env_test_val = f"test-only-env-{secrets.token_hex(8)}"
+    monkeypatch.setenv("NEWSDATA_API_KEY", env_test_val)
     client2 = NewsDataClient()
     assert client2.is_configured is True
-    assert client2.api_key == "env_secret_key_xyz"
+    assert client2.api_key == env_test_val
 
     # 3. No key provided
     monkeypatch.delenv("NEWSDATA_API_KEY", raising=False)
@@ -255,7 +258,10 @@ def test_newsdata_client_empty_results():
 
 def test_newsdata_client_rate_limiting_429():
     """Verify HTTP 429 response classifies as STATUS_RATE_LIMITED without exposing secrets."""
-    client = NewsDataClient(api_key="secret_key_val")
+    import secrets
+
+    test_val = f"test-only-nd-{secrets.token_hex(8)}"
+    client = NewsDataClient(api_key=test_val)
 
     mock_resp = MagicMock()
     mock_resp.status_code = 429
@@ -270,7 +276,7 @@ def test_newsdata_client_rate_limiting_429():
     assert res.status == STATUS_RATE_LIMITED
     assert res.http_status == 429
     assert "rate limit" in res.error_message.lower()
-    assert "secret_key_val" not in res.error_message
+    assert test_val not in res.error_message
 
 
 def test_newsdata_client_auth_failure_401_403():
