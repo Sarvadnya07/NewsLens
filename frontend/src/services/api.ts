@@ -24,32 +24,35 @@ const api = axios.create({
 });
 
 /**
- * Administrative credential held only in this page session's JavaScript memory.
- * It is never persisted and is attached only to privileged mutation requests.
+ * Short-lived admin session token held only in this tab's JavaScript memory.
+ * The permanent ADMIN_API_KEY is submitted once to the exchange endpoint and
+ * is never retained or attached to regular API requests.
  */
-let sessionAdminKey: string | null = null;
+let adminSessionToken: string | null = null;
 
-export function setSessionAdminKey(value: string): void {
-  sessionAdminKey = value.trim() || null;
+export function setAdminSessionToken(value: string): void {
+  adminSessionToken = value.trim() || null;
 }
 
-export function clearSessionAdminKey(): void {
-  sessionAdminKey = null;
+export function clearAdminSessionToken(): void {
+  adminSessionToken = null;
 }
 
-export function hasSessionAdminKey(): boolean {
-  return sessionAdminKey !== null;
+export function hasAdminSessionToken(): boolean {
+  return adminSessionToken !== null;
 }
 
 api.interceptors.request.use((config) => {
   const path = (config.url ?? '').split('?')[0].replace(/^\/+/, '');
-  const isPrivilegedPost =
-    config.method?.toLowerCase() === 'post' &&
+  const method = config.method?.toLowerCase();
+  const isPrivilegedAction =
+    method === 'post' &&
     (path === 'ingestion/refresh' ||
       /^integrations\/[^/]+\/(?:test|refresh)$/.test(path));
+  const isSessionRevocation = method === 'delete' && path === 'admin/session';
 
-  if (isPrivilegedPost && sessionAdminKey) {
-    config.headers.set('X-Admin-Key', sessionAdminKey);
+  if ((isPrivilegedAction || isSessionRevocation) && adminSessionToken) {
+    config.headers.set('X-Admin-Session', adminSessionToken);
   }
 
   return config;
@@ -119,6 +122,21 @@ api.interceptors.response.use(
 );
 
 export const newsApi = {
+  // Administration
+  createAdminSession: async (adminKey: string) => {
+    const res = await api.post<APIResponse<import('../types/api').AdminSessionResponse>>(
+      '/admin/session',
+      {},
+      { headers: { 'X-Admin-Key': adminKey } },
+    );
+    return res.data.data;
+  },
+
+  revokeAdminSession: async () => {
+    const res = await api.delete<APIResponse<{ revoked: boolean }>>('/admin/session');
+    return res.data.data;
+  },
+
   // Health
   getHealth: async () => {
     // A 503 from /health/ready is useful diagnostic data, not an empty response.
