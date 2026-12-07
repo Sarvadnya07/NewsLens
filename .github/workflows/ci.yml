@@ -70,6 +70,11 @@ jobs:
       - name: Documentation route parity
         run: python scripts/check_doc_routes.py
 
+      # Model binaries are intentionally git-ignored. Rebuild them from the
+      # tracked LIAR partitions so clean checkouts exercise the real inference path.
+      - name: Bootstrap deterministic ML artifacts
+        run: python -m src.ml.train
+
       - name: Run Pytest suite
         run: pytest tests/ -q
 
@@ -87,10 +92,10 @@ jobs:
         with:
           submodules: false
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Install pnpm
         run: npm install -g pnpm@9
