@@ -1,13 +1,26 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppLayout } from './components/layout/AppLayout';
-import { DashboardPage } from './pages/DashboardPage';
-import { NewsMonitorPage } from './pages/NewsMonitorPage';
-import { AnalyzeArticlePage } from './pages/AnalyzeArticlePage';
-import { EvidenceCoveragePage } from './pages/EvidenceCoveragePage';
-import { IntegrationsPage } from './pages/IntegrationsPage';
-import { MethodologyPage } from './pages/MethodologyPage';
+
+const DashboardPage = React.lazy(() =>
+  import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })),
+);
+const NewsMonitorPage = React.lazy(() =>
+  import('./pages/NewsMonitorPage').then((module) => ({ default: module.NewsMonitorPage })),
+);
+const AnalyzeArticlePage = React.lazy(() =>
+  import('./pages/AnalyzeArticlePage').then((module) => ({ default: module.AnalyzeArticlePage })),
+);
+const EvidenceCoveragePage = React.lazy(() =>
+  import('./pages/EvidenceCoveragePage').then((module) => ({ default: module.EvidenceCoveragePage })),
+);
+const IntegrationsPage = React.lazy(() =>
+  import('./pages/IntegrationsPage').then((module) => ({ default: module.IntegrationsPage })),
+);
+const MethodologyPage = React.lazy(() =>
+  import('./pages/MethodologyPage').then((module) => ({ default: module.MethodologyPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -19,21 +32,33 @@ const queryClient = new QueryClient({
   },
 });
 
+const WorkspaceLoadingFallback: React.FC = () => (
+  <div
+    className="grid min-h-[60vh] place-items-center px-6 text-sm text-slate-500"
+    role="status"
+    aria-live="polite"
+  >
+    Loading workspace…
+  </div>
+);
+
 export const App: React.FC = () => {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<AppLayout />}>
-            <Route index element={<DashboardPage />} />
-            <Route path="news" element={<NewsMonitorPage />} />
-            <Route path="analyze" element={<AnalyzeArticlePage />} />
-            <Route path="evidence" element={<EvidenceCoveragePage />} />
-            <Route path="integrations" element={<IntegrationsPage />} />
-            <Route path="methodology" element={<MethodologyPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        </Routes>
+        <Suspense fallback={<WorkspaceLoadingFallback />}>
+          <Routes>
+            <Route path="/" element={<AppLayout />}>
+              <Route index element={<DashboardPage />} />
+              <Route path="news" element={<NewsMonitorPage />} />
+              <Route path="analyze" element={<AnalyzeArticlePage />} />
+              <Route path="evidence" element={<EvidenceCoveragePage />} />
+              <Route path="integrations" element={<IntegrationsPage />} />
+              <Route path="methodology" element={<MethodologyPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Route>
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </QueryClientProvider>
   );
