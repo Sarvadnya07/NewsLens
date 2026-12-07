@@ -1,6 +1,7 @@
 import axios, { AxiosError } from 'axios';
 import type {
   APIResponse,
+  ReadinessStatus,
   PaginatedResponse,
   Article,
   DashboardSummary,
@@ -88,7 +89,13 @@ api.interceptors.response.use(
 export const newsApi = {
   // Health
   getHealth: async () => {
-    const res = await api.get<APIResponse<any>>('/health/ready');
+    // A 503 from /health/ready is useful diagnostic data, not an empty response.
+    const res = await api.get<APIResponse<ReadinessStatus>>('/health/ready', {
+      validateStatus: (status) => (status >= 200 && status < 300) || status === 503,
+    });
+    if (!res.data?.data) {
+      throw new Error('Readiness endpoint returned no diagnostic payload.');
+    }
     return res.data.data;
   },
 
