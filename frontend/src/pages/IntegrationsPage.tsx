@@ -124,13 +124,14 @@ AMAR_UJALA_RSS_ENABLED=true`;
     setAdminFeedback('Exchanging the server key for a temporary session...');
     try {
       const session = await newsApi.createAdminSession(key);
-      setAdminSessionToken(session.access_token);
+      setAdminSessionToken(session.access_token, session.expires_in_seconds);
       setAdminKeyInput('');
       setAdminSessionActive(true);
       setAdminFeedback(
         `Temporary admin session active for ${Math.ceil(session.expires_in_seconds / 60)} minutes. The permanent key was not retained.`,
       );
     } catch (error) {
+      setAdminKeyInput('');
       setAdminFeedback(getErrorMessage(error, 'Admin authentication failed.'));
     }
   };
@@ -357,15 +358,15 @@ AMAR_UJALA_RSS_ENABLED=true`;
                 : 'bg-slate-100 text-slate-600 border border-slate-200'
             }`}
           >
-            {adminSessionActive ? 'Session key loaded' : 'Locked'}
+            {adminSessionActive ? 'Session active' : 'Locked'}
           </span>
         </div>
         <form onSubmit={handleUnlockAdminActions} className="flex flex-col sm:flex-row gap-2">
-          <label htmlFor="admin-session-key" className="sr-only">
+          <label htmlFor="admin-session-password" className="sr-only">
             Admin API key for this tab
           </label>
           <input
-            id="admin-session-key"
+            id="admin-session-password"
             type="password"
             autoComplete="off"
             value={adminKeyInput}
