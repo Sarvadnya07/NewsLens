@@ -45,6 +45,9 @@ const renderPage = () => {
 
 describe('IntegrationsPage', () => {
   beforeEach(() => {
+    vi.mocked(newsApi.getIntegrationsOverview).mockReset();
+    vi.mocked(newsApi.testProviderConnection).mockReset();
+    vi.mocked(newsApi.refreshProvider).mockReset();
     mockSetSessionAdminKey.mockReset();
     mockClearSessionAdminKey.mockReset();
     mockHasSessionAdminKey.mockReset();
@@ -121,6 +124,7 @@ describe('IntegrationsPage', () => {
 
     renderPage();
 
+    await screen.findByText('API Integration Manager');
     const keyInput = screen.getByLabelText('Admin API key for this tab');
     fireEvent.change(keyInput, { target: { value: 'test-admin-secret-value' } });
     fireEvent.click(screen.getByRole('button', { name: 'Enable admin actions' }));
