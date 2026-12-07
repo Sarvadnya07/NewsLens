@@ -291,7 +291,9 @@ NewsLens works out of the box with sensible defaults. Optional overrides can be 
 |---|---|---|
 | `NEWSLENS_DB_PATH` | `data/newslens.db` | Path to the active SQLite database file. |
 | `NEWSLENS_FACT_CHECKS_PATH` | `data/fact_checks.json` | Path to the curated fact-check archive. |
-| `VITE_API_BASE_URL` | `http://localhost:8000/api/v1` | Backend API base address for the React client. |
+| `APP_ENV` | `development` | Runtime environment; production fails closed on privileged routes. |
+| `ADMIN_API_KEY` | unset | Server-only administrative credential; required in production and never expose it as a `VITE_*` variable. |
+| `VITE_API_BASE_URL` | `/api/v1` | Same-origin API base path used by the frontend. |
 
 ### Database Initialization & Migrations
 
@@ -370,7 +372,26 @@ cd frontend
 pnpm run build
 ```
 
-This generates production assets in `frontend/dist/`. The static files can be served via Nginx, Caddy, Vercel, or mounted as static files in FastAPI.
+This generates production assets in `frontend/dist/`.
+
+For a persistent self-hosted deployment, use the Docker Compose stack. It builds
+both images, serves the SPA through Caddy, proxies API traffic privately, and
+persists SQLite and backup data in named volumes:
+
+```powershell
+Copy-Item .env.example .env
+# Edit .env: set APP_ENV=production, ADMIN_API_KEY and SITE_ADDRESS.
+docker compose config --quiet
+docker compose build --pull
+docker compose up -d
+docker compose ps
+```
+
+See [docs/PRODUCTION_DEPLOYMENT.md](docs/PRODUCTION_DEPLOYMENT.md) for HTTPS,
+secret configuration, health checks, backup/restore, upgrades, and recovery.
+Vercel preview checks are useful for frontend/API build validation, but this
+self-hosted Compose profile is the supported option when durable SQLite
+persistence is required.
 
 ---
 
@@ -580,6 +601,7 @@ For detailed architectural reports, forensic audits, and developer runbooks:
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — Comprehensive developer setup and contributor manual.
 - [docs/ML_EVALUATION_REPORT.md](docs/ML_EVALUATION_REPORT.md) — Complete ML evaluation, confusion matrix, and performance metrics.
 - [docs/LIAR_PROVENANCE_RECONCILIATION.md](docs/LIAR_PROVENANCE_RECONCILIATION.md) — Dataset parsing methodology and quote-handling specification.
+- [docs/PRODUCTION_DEPLOYMENT.md](docs/PRODUCTION_DEPLOYMENT.md) — Self-hosted Docker Compose deployment, HTTPS, backups, and upgrades.
 - [docs/RECOVERY_RUNBOOK.md](docs/RECOVERY_RUNBOOK.md) — Database and service disaster-recovery procedures.
 - [docs/diagnostics/FINAL_SYSTEM_ACCEPTANCE_REPORT.md](docs/diagnostics/FINAL_SYSTEM_ACCEPTANCE_REPORT.md) — Measured engineering acceptance report.
 
