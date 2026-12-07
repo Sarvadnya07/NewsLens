@@ -12,11 +12,17 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from src.config import settings
+from src.ingestion.contracts import error_category_for_status
 from src.ingestion.currents import CurrentsClient
+from src.ingestion.diagnostics import ProviderDiagnosticsRunner
 from src.ingestion.factcheck import GoogleFactCheckClient
 from src.ingestion.gdelt import GdeltClient
 from src.ingestion.guardian import GuardianClient
 from src.ingestion.models import (
+    STATUS_AUTH_FAILED,
+    STATUS_DISABLED,
+    STATUS_FORBIDDEN,
+    STATUS_INVALID_REQUEST,
     STATUS_INVALID_RESPONSE,
     STATUS_NO_RESULTS,
     STATUS_PROVIDER_UNAVAILABLE,
@@ -80,8 +86,27 @@ class IntegrationManager:
         last_evidence_at = db_status.get("last_attempt_at") or db_status.get("last_refresh_at")
         evidence_is_fresh = self._evidence_is_fresh(last_evidence_at)
 
+        # Durable pacing/circuit state (per provider, shared across processes).
+        runtime_state: Dict[str, Any] = {}
+        try:
+            runtime_state = self.db.get_provider_runtime_state(descriptor.id) or {}
+        except Exception:  # pragma: no cover - telemetry must not fail the endpoint
+            runtime_state = {}
+        cooldown_remaining = 0.0
+        if str(runtime_state.get("circuit_state") or "") == "open":
+            try:
+                until = datetime.fromisoformat(
+                    str(runtime_state.get("circuit_until") or "").replace("Z", "+00:00")
+                )
+                if until.tzinfo is None:
+                    until = until.replace(tzinfo=timezone.utc)
+                cooldown_remaining = max((until - datetime.now(timezone.utc)).total_seconds(), 0.0)
+            except ValueError:
+                cooldown_remaining = 0.0
+
         # Status badge logic
         status_label = "not_configured"
+        last_status: Optional[str] = None
         if not descriptor.is_active:
             status_label = (
                 "retired"
@@ -99,10 +124,16 @@ class IntegrationManager:
                 status_label = "operational" if evidence_is_fresh else "degraded"
             elif last_status == STATUS_RATE_LIMITED:
                 status_label = "rate_limited"
+            elif last_status == STATUS_AUTH_FAILED:
+                # The key exists but the provider rejected it: actionable, and
+                # different from a provider outage.
+                status_label = "not_configured"
             elif last_status in (
                 STATUS_PROVIDER_UNAVAILABLE,
                 STATUS_TIMEOUT,
                 STATUS_INVALID_RESPONSE,
+                STATUS_FORBIDDEN,
+                STATUS_INVALID_REQUEST,
             ):
                 status_label = "provider_error"
             else:
@@ -118,6 +149,8 @@ class IntegrationManager:
                 STATUS_PROVIDER_UNAVAILABLE,
                 STATUS_TIMEOUT,
                 STATUS_INVALID_RESPONSE,
+                STATUS_FORBIDDEN,
+                STATUS_INVALID_REQUEST,
             ):
                 status_label = "provider_error"
             else:
@@ -141,13 +174,38 @@ class IntegrationManager:
             "last_attempt_status": db_status.get("last_attempt_status"),
             "last_http_status": db_status.get("last_http_status"),
             "last_latency_ms": db_status.get("last_latency_ms"),
+            "last_success_at": db_status.get("last_successful_refresh_at"),
             "items_count": db_status.get("items_fetched", 0),
             "new_items_inserted": db_status.get("new_items_inserted", 0),
             "error_message": db_status.get("error_message"),
+            # A previous success never implies the latest attempt succeeded.
+            "error_category": (
+                "not_configured"
+                if status_label == "not_configured"
+                else error_category_for_status(str(last_status or "not_attempted"))
+            ),
+            "consecutive_failures": int(runtime_state.get("consecutive_failures") or 0),
+            "last_failure_at": (
+                db_status.get("last_attempt_at")
+                if last_status and last_status not in (STATUS_SUCCESS, STATUS_NO_RESULTS)
+                else (
+                    runtime_state.get("last_request_at")
+                    if runtime_state.get("last_outcome")
+                    and runtime_state.get("last_outcome") not in (STATUS_SUCCESS, STATUS_NO_RESULTS)
+                    else None
+                )
+            ),
+            "cooldown_remaining_seconds": round(cooldown_remaining, 1),
+            "circuit_state": str(runtime_state.get("circuit_state") or "closed"),
             "quota": quota,
             "supported_profiles": list(descriptor.supported_profiles),
             "documentation_url": descriptor.documentation_url,
             "terms_url": descriptor.terms_url,
+            "recent_history": (
+                self.db.get_provider_recent_history(descriptor.id, limit=5)
+                if hasattr(self.db, "get_provider_recent_history")
+                else []
+            ),
         }
 
     def get_all_provider_statuses(self) -> List[Dict[str, Any]]:
@@ -166,25 +224,96 @@ class IntegrationManager:
                 "message": f"Provider '{provider_id}' is not registered.",
             }
 
-        if provider_id == CANONICAL_NEWSDATA_ID:
-            res = self._newsdata_connection_test()
+        if provider_id == CANONICAL_GDELT_ID:
+            runner = ProviderDiagnosticsRunner(db=self.db)
+            report = runner.run_diagnostics(
+                provider_id=CANONICAL_GDELT_ID, full_ingestion_test=False
+            )
+            success = report.overall_status in ("healthy", "degraded")
+            status_str = (
+                "connected"
+                if success
+                else (
+                    "rate_limited"
+                    if report.overall_status == "rate_limited"
+                    else (
+                        "auth_failed"
+                        if report.overall_status == "auth_failed"
+                        else report.overall_status
+                    )
+                )
+            )
+            res = {
+                "success": success,
+                "status": status_str,
+                "message": report.sanitized_message or "GDELT API is reachable.",
+                "http_status": 200
+                if success
+                else (429 if report.overall_status == "rate_limited" else 500),
+                "latency_ms": report.latency_ms,
+                "diagnostic_stages": [s.to_dict() for s in report.stages],
+                "failure_category": report.failure_category,
+            }
+        elif provider_id == CANONICAL_NEWSDATA_ID:
+            # Check configured state first
+            if not self.newsdata.is_configured:
+                res = {
+                    "success": False,
+                    "status": "not_configured",
+                    "message": "Live API verification is blocked: NEWSDATA_API_KEY is not configured.",
+                    "http_status": None,
+                    "latency_ms": None,
+                }
+            else:
+                runner = ProviderDiagnosticsRunner(db=self.db)
+                report = runner.run_diagnostics(
+                    provider_id=CANONICAL_NEWSDATA_ID, full_ingestion_test=False
+                )
+                success = report.overall_status in ("healthy", "degraded")
+                status_str = (
+                    "connected"
+                    if success
+                    else (
+                        "not_configured"
+                        if report.overall_status == "misconfigured"
+                        else (
+                            "auth_failed"
+                            if report.overall_status == "auth_failed"
+                            else (
+                                "rate_limited"
+                                if report.overall_status == "rate_limited"
+                                else report.overall_status
+                            )
+                        )
+                    )
+                )
+                res = {
+                    "success": success,
+                    "status": status_str,
+                    "message": report.sanitized_message or "NewsData.io reachability verified.",
+                    "http_status": 200
+                    if success
+                    else (
+                        401
+                        if report.overall_status == "auth_failed"
+                        else (429 if report.overall_status == "rate_limited" else 500)
+                    ),
+                    "latency_ms": report.latency_ms,
+                    "diagnostic_stages": [s.to_dict() for s in report.stages],
+                    "failure_category": report.failure_category,
+                }
         elif provider_id == CANONICAL_CURRENTS_ID:
             res = self.currents.test_connection()
+            if self.db:
+                self._record_connection_outcome(descriptor, res)
         elif provider_id == CANONICAL_GUARDIAN_ID:
             res = self.guardian.test_connection()
+            if self.db:
+                self._record_connection_outcome(descriptor, res)
         elif provider_id == CANONICAL_FACTCHECK_ID:
             res = self.factcheck.test_connection()
-        elif provider_id == CANONICAL_GDELT_ID:
-            start = time.perf_counter()
-            fetch_res = self.gdelt.fetch_articles(keyword="India", max_records=1)
-            duration_ms = (time.perf_counter() - start) * 1000
-            res = {
-                "success": fetch_res.status == STATUS_SUCCESS,
-                "status": "connected" if fetch_res.status == STATUS_SUCCESS else fetch_res.status,
-                "message": fetch_res.error_message or "GDELT API is reachable.",
-                "http_status": fetch_res.http_status,
-                "latency_ms": duration_ms,
-            }
+            if self.db:
+                self._record_connection_outcome(descriptor, res)
         elif descriptor.source_type == "rss":
             start = time.perf_counter()
             fetch_res = self.rss.fetch_feed_result(descriptor.name, descriptor.endpoint_url)
@@ -196,6 +325,8 @@ class IntegrationManager:
                 "http_status": fetch_res.http_status,
                 "latency_ms": duration_ms,
             }
+            if self.db:
+                self._record_connection_outcome(descriptor, res)
         else:
             res = {
                 "success": False,
@@ -205,6 +336,68 @@ class IntegrationManager:
 
         res["provider_id"] = provider_id
         return res
+
+    def _record_connection_outcome(
+        self, descriptor: ProviderDescriptor, res: Dict[str, Any]
+    ) -> None:
+        """Records connection test results into SQLite source_status table."""
+        try:
+            status = (
+                STATUS_SUCCESS
+                if res.get("success")
+                else (
+                    STATUS_RATE_LIMITED
+                    if res.get("status") == "rate_limited"
+                    else (
+                        STATUS_AUTH_FAILED
+                        if res.get("status") in ("auth_failed", "unauthorized")
+                        else (
+                            STATUS_DISABLED
+                            if res.get("status") == "not_configured"
+                            else STATUS_PROVIDER_UNAVAILABLE
+                        )
+                    )
+                )
+            )
+            self.db.record_source_status(
+                source_name=descriptor.name,
+                source_type=descriptor.source_type,
+                status=status,
+                items_fetched=0,
+                error_message=None if res.get("success") else res.get("message"),
+                http_status=res.get("http_status"),
+                latency_ms=res.get("latency_ms"),
+                new_items_inserted=0,
+                is_active=1 if descriptor.is_active else 0,
+            )
+        except Exception as exc:
+            logger.warning("Could not record connection outcome for %s: %s", descriptor.name, exc)
+
+    def diagnose_provider(
+        self, provider_id: str, full_ingestion_test: bool = False
+    ) -> Dict[str, Any]:
+        """Runs the complete 13-stage diagnostic pipeline for the provider."""
+        descriptor = PROVIDER_REGISTRY.get(provider_id)
+        if not descriptor:
+            return {
+                "provider_id": provider_id,
+                "provider_name": "Unknown Provider",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "overall_status": "misconfigured",
+                "failure_category": "config_error",
+                "stages": [],
+                "passed_stages": 0,
+                "total_stages": 13,
+                "cooldown_remaining_seconds": 0.0,
+                "latency_ms": 0.0,
+                "sanitized_message": f"Provider '{provider_id}' is not registered.",
+                "can_ingest": False,
+            }
+        runner = ProviderDiagnosticsRunner(db=self.db)
+        report = runner.run_diagnostics(
+            provider_id=provider_id, full_ingestion_test=full_ingestion_test
+        )
+        return report.to_dict()
 
     def _newsdata_connection_test(self) -> Dict[str, Any]:
         """NewsData connectivity uses the client's built-in safe diagnostic."""

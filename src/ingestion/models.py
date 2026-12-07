@@ -8,7 +8,11 @@ from typing import Dict, List, Optional
 
 from src.models import NormalizedArticle
 
-# Standardized source status taxonomy
+# Standardized source status taxonomy.
+#
+# Every status below is derived from an observed provider/transport outcome. A
+# provider that was never contacted must never be reported as SUCCESS, and a
+# provider that answered 401 must be distinguishable from one that is down.
 STATUS_SUCCESS = "success"
 STATUS_NO_RESULTS = "no_results"
 STATUS_RATE_LIMITED = "rate_limited"
@@ -18,6 +22,18 @@ STATUS_INVALID_RESPONSE = "invalid_response"
 STATUS_DISABLED = "disabled"
 STATUS_NOT_ATTEMPTED = "not_attempted"
 STATUS_QUOTA_EXCEEDED = "quota_exceeded"
+#: Credentials are present but the provider rejected them (HTTP 401).
+#: Distinct from a provider outage so the UI can ask for a new key.
+STATUS_AUTH_FAILED = "auth_failed"
+#: Credentials are valid but lack permission for the endpoint (HTTP 403).
+#: Kept separate from STATUS_AUTH_FAILED: rotating the key will not fix it.
+STATUS_FORBIDDEN = "forbidden"
+#: The provider returned a permanent request error (HTTP 400/422 etc.).
+STATUS_INVALID_REQUEST = "invalid_request"
+#: Our own circuit breaker refused the call; no upstream request was made.
+STATUS_CIRCUIT_OPEN = "circuit_open"
+#: The call was abandoned before completion (shutdown or cancelled request).
+STATUS_CANCELLED = "cancelled"
 
 VALID_PROVIDER_STATUSES = frozenset(
     {
@@ -30,8 +46,16 @@ VALID_PROVIDER_STATUSES = frozenset(
         STATUS_DISABLED,
         STATUS_NOT_ATTEMPTED,
         STATUS_QUOTA_EXCEEDED,
+        STATUS_AUTH_FAILED,
+        STATUS_FORBIDDEN,
+        STATUS_INVALID_REQUEST,
+        STATUS_CIRCUIT_OPEN,
+        STATUS_CANCELLED,
     }
 )
+
+#: Statuses that represent a usable, parsed provider answer.
+ANSWERED_STATUSES = frozenset({STATUS_SUCCESS, STATUS_NO_RESULTS})
 
 
 class ProviderError(Exception):
@@ -133,6 +157,29 @@ class ProviderFetchResult:
     http_status: Optional[int] = None
     new_items_inserted: int = 0
 
+    # --- execution detail (never collapse a partial fetch into a boolean) ---
+    #: Upstream HTTP requests actually issued, including retries and pages.
+    requests_issued: int = 0
+    #: Retries attempted after a transient failure.
+    retries: int = 0
+    pages_completed: int = 0
+    failed_pages: int = 0
+    #: True when some pages were retrieved and a later page failed. Articles are
+    #: real and must be persisted, but the profile is not fully synchronized.
+    partial: bool = False
+    #: Records the provider returned that failed validation/normalization.
+    invalid_records: int = 0
+    #: Records already stored elsewhere (cross-provider duplicate).
+    duplicate_records: int = 0
+    #: Existing records whose content changed on this fetch.
+    updated_records: int = 0
+    #: Set when the adapter served the result from its short-lived cache and
+    #: therefore issued no request in this call.
+    from_cache: bool = False
+    #: Seconds the provider asked us to wait / our gate is still honouring.
+    cooldown_remaining_seconds: float = 0.0
+    retry_after_seconds: Optional[float] = None
+
     def __post_init__(self):
         if self.articles and not self.items_count:
             self.items_count = len(self.articles)
@@ -150,4 +197,13 @@ class RefreshResult:
     provider_results: Dict[str, ProviderFetchResult] = field(default_factory=dict)
     all_succeeded: bool = False
     all_failed: bool = False
+    #: Existing articles whose stored content changed during this refresh.
+    updated_stored: int = 0
+    #: Records that were already stored (cross-provider/provider duplication).
+    duplicates_seen: int = 0
+    #: Durable execution id, when the refresh ran through the orchestrator.
+    execution_id: Optional[str] = None
+    #: Honest run-level state: success, success_empty, partial_success, failed...
+    status: Optional[str] = None
+    message: Optional[str] = None
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())

@@ -22,3 +22,9 @@ check_untyped_defs = false
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]
 ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["E402"]
+
+[tool.vercel]
+entrypoint = "backend.main:app"

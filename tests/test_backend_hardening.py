@@ -155,7 +155,7 @@ def test_legacy_schema_is_upgraded_and_indexed(tmp_path):
     ]
     conn.close()
 
-    assert versions == [1, 2, 3, 4]
+    assert versions == [1, 2, 3, 4, 5, 6]
     assert any("idx_articles_effective_date" in step for step in plan), plan
 
 

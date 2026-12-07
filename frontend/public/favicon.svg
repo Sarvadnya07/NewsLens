@@ -1,57 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" width="64" height="64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
   <defs>
-    <linearGradient id="fav-saffron" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FF9933" />
-      <stop offset="100%" stop-color="#FF5722" />
+    <linearGradient id="teal-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0D9488" />
+      <stop offset="50%" stop-color="#008080" />
+      <stop offset="100%" stop-color="#14B8A6" />
     </linearGradient>
-    <linearGradient id="fav-cobalt" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38BDF8" />
-      <stop offset="50%" stop-color="#2563EB" />
-      <stop offset="100%" stop-color="#1D4ED8" />
+    <linearGradient id="ribbon-n" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="60%" stop-color="#1E293B" />
+      <stop offset="100%" stop-color="#0F172A" />
     </linearGradient>
-    <linearGradient id="fav-emerald" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#34D399" />
-      <stop offset="100%" stop-color="#059669" />
+    <linearGradient id="chart-teal" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#0D9488" />
+      <stop offset="100%" stop-color="#2DD4BF" />
     </linearGradient>
-    <radialGradient id="fav-iris" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.9" />
-      <stop offset="70%" stop-color="#1E3A8A" stop-opacity="0.9" />
-      <stop offset="100%" stop-color="#0B132B" stop-opacity="1" />
-    </radialGradient>
   </defs>
 
-  <!-- Background Base -->
-  <rect width="64" height="64" rx="14" fill="#0A1128" />
-  <rect width="62" height="62" x="1" y="1" rx="13" stroke="#1E3A8A" stroke-width="1.5" />
+  <!-- Reticle Corner Frame Marks -->
+  <path d="M 32 60 L 32 32 L 60 32" stroke="#0F172A" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 224 60 L 224 32 L 196 32" stroke="#0F172A" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 32 196 L 32 224 L 60 224" stroke="#0F172A" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 224 196 L 224 224 L 196 224" stroke="#0F172A" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
 
-  <!-- Outer Precision Barrel Ring -->
-  <circle cx="32" cy="32" r="24" stroke="#38BDF8" stroke-width="1.8" stroke-dasharray="3 2" opacity="0.85" />
-  <circle cx="32" cy="32" r="20" stroke="#1D4ED8" stroke-width="1.2" opacity="0.6" />
+  <!-- Outer Lens Ring -->
+  <circle cx="128" cy="128" r="86" stroke="url(#teal-ring)" stroke-width="16" fill="none" />
 
-  <!-- Iris Body -->
-  <circle cx="32" cy="32" r="17" fill="url(#fav-iris)" />
+  <!-- Stylized Folded 3D Ribbon N -->
+  <path d="M 82 86 C 82 78, 88 74, 96 74 L 102 74 C 110 74, 114 78, 114 86 L 114 170 C 114 178, 108 182, 100 182 L 94 182 C 86 182, 82 178, 82 170 Z" fill="url(#ribbon-n)" />
+  <path d="M 94 82 L 158 174 C 162 180, 168 182, 174 182 L 176 182 C 184 182, 188 178, 188 170 L 188 86 C 188 78, 182 74, 174 74 L 172 74 C 164 74, 160 78, 160 86 L 160 148 L 112 80 C 106 72, 100 70, 94 82 Z" fill="url(#ribbon-n)" opacity="0.95" />
 
-  <!-- Refraction Aperture Blades -->
-  <!-- Top Saffron Blade -->
-  <path d="M 32 15 C 38 15, 43 19, 46 24 L 37 29 C 35 26, 33 24, 32 15 Z" fill="url(#fav-saffron)" />
-  <!-- Upper Right Cobalt Blade -->
-  <path d="M 46 24 C 49 29, 49 35, 46 40 L 38 35 C 39 33, 39 30, 37 29 Z" fill="url(#fav-cobalt)" />
-  <!-- Lower Green Blade -->
-  <path d="M 46 40 C 43 45, 37 48, 31 48 L 32 39 C 34 39, 36 37, 38 35 Z" fill="url(#fav-emerald)" />
-  <!-- Bottom Left Cyan Blade -->
-  <path d="M 31 48 C 25 48, 20 44, 18 39 L 27 35 C 28 37, 30 39, 32 39 Z" fill="#0284C7" />
-  <!-- Upper Left Azure Blade -->
-  <path d="M 18 39 C 15 34, 16 27, 19 23 L 27 29 C 26 31, 26 33, 27 35 Z" fill="#3B82F6" />
-  <!-- Top Left Saffron Blade -->
-  <path d="M 19 23 C 23 18, 28 15, 32 15 L 32 24 C 30 24, 28 26, 27 29 Z" fill="#FB923C" />
+  <!-- Newspaper lines in lower left -->
+  <rect x="92" y="146" width="14" height="12" rx="2" fill="#64748B" />
+  <line x1="112" y1="148" x2="136" y2="148" stroke="#64748B" stroke-width="3" stroke-linecap="round" />
+  <line x1="112" y1="155" x2="136" y2="155" stroke="#64748B" stroke-width="3" stroke-linecap="round" />
+  <line x1="92" y1="166" x2="136" y2="166" stroke="#64748B" stroke-width="3" stroke-linecap="round" />
 
-  <!-- Center Pupil & Lens Crosshairs -->
-  <circle cx="32" cy="32" r="6" fill="#0A1128" stroke="#38BDF8" stroke-width="1.5" />
-  <circle cx="32" cy="32" r="2.5" fill="#38BDF8" />
+  <!-- Rising Bar Chart in Upper Right -->
+  <rect x="136" y="116" width="7" height="28" rx="2" fill="url(#chart-teal)" />
+  <rect x="147" y="102" width="7" height="42" rx="2" fill="url(#chart-teal)" />
+  <rect x="158" y="88" width="7" height="56" rx="2" fill="url(#chart-teal)" />
 
-  <!-- Reticle Crosshair Ticks -->
-  <line x1="32" y1="20" x2="32" y2="23" stroke="#38BDF8" stroke-width="1.2" stroke-linecap="round" />
-  <line x1="32" y1="41" x2="32" y2="44" stroke="#38BDF8" stroke-width="1.2" stroke-linecap="round" />
-  <line x1="20" y1="32" x2="23" y2="32" stroke="#38BDF8" stroke-width="1.2" stroke-linecap="round" />
-  <line x1="41" y1="32" x2="44" y2="32" stroke="#38BDF8" stroke-width="1.2" stroke-linecap="round" />
+  <!-- Trend Line and Verification Nodes -->
+  <polyline points="130,116 141,102 152,88 168,76" fill="none" stroke="#14B8A6" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="130" cy="116" r="4" fill="#2DD4BF" />
+  <circle cx="141" cy="102" r="4" fill="#2DD4BF" />
+  <circle cx="152" cy="88" r="4" fill="#2DD4BF" />
+  <circle cx="168" cy="76" r="5" fill="#2DD4BF" stroke="#0F172A" stroke-width="2" />
 </svg>

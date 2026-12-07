@@ -1,0 +1,10 @@
+# NewsLens 2.0 — Production Issue Register
+
+| ID | Priority | Component | Issue & Impact | Resolution Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **PROD-001** | **P0** | `Dockerfile` | `Dockerfile` copied `classifier.joblib`, `tfidf_vectorizer.joblib`, and `evaluation_metrics.json`, but omitted `models/manifest.json`. Containerized deployments would fail closed (`ml_model=uninitialized`) on SHA-256 verification. | **Fixed** — Added `COPY --chown=appuser:appgroup models/manifest.json /app/models/` to `Dockerfile`. |
+| **PROD-002** | **P1** | `scripts/smoke_test.py`, `scripts/benchmark_performance.py` | Operational scripts targeted stale paths (`/api/v1/summary`, `/api/v1/ingestion/telemetry`) that returned 404 instead of `/api/v1/dashboard/summary` and `/api/v1/ingestion/status`. | **Fixed** — Updated both scripts to canonical API routes and verified execution against live `uvicorn`. |
+| **PROD-003** | **P1** | `src/ml/predict.py`, `models/manifest.json` | ML artifact loading lacked SHA-256 integrity and estimator class verification. | **Fixed** — Implemented SHA-256 + class verification with fail-closed behavior and `tests/test_model_integrity.py`. |
+| **PROD-004** | **P1** | `src/processing/deduplication.py`, `src/services/news_service.py` | Deduplication clustering was order-dependent greedy; fixed to deterministic graph connected components while preserving recency sorting in `get_top_dashboard_stories()`. | **Fixed** — Verified with `tests/test_deduplication_graph.py` and `tests/test_top_stories.py`. |
+| **PROD-005** | **P2** | `backend/main.py` | `validate_security_configuration()` did not explicitly block `APP_DEBUG=true` or wildcard `*` CORS origins in production. | **Fixed** — Enforced fail-closed checks in `backend/main.py`. |
+| **PROD-006** | **P2** | `backend/main.py`, `compose.yaml` | In-memory `SlidingWindowLimiter` is process-local; SQLite WAL supports a single writer process. | **Documented** — Single-instance container topology enforced; multi-instance scaling requires PostgreSQL + Redis. |

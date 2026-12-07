@@ -21,6 +21,9 @@ class ArticleBase(BaseModel):
 
 class ArticleResponse(ArticleBase):
     ingested_at: str
+    relevance_score: Optional[float] = 0.0
+    matching_snippet: Optional[str] = None
+    matching_fields: Optional[list[str]] = None
 
 
 class ArticleDetailResponse(ArticleResponse):

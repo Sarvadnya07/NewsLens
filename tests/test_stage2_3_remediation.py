@@ -22,7 +22,7 @@ import sqlite3
 import tempfile
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -338,7 +338,7 @@ def test_refresh_all_partial_success(tmp_path: Path):
         patch.object(service, "refresh_rss_feeds", return_value=mock_rss_res),
         patch.object(service, "refresh_gdelt", return_value=mock_gdelt_res),
     ):
-        result = service.refresh_all(gdelt_query="India")
+        result = service.refresh_all(gdelt_query="India", include_newsdata=False)
 
     assert result.total_fetched == 10
     assert result.all_succeeded is False
@@ -614,73 +614,82 @@ def test_api_refresh_all_http_outcomes_and_provider_invocation():
         ],
     )
 
-    with (
-        patch(
-            "src.ingestion.rss.RssIngestionService.fetch_all", return_value=mock_rss_result
-        ) as mock_rss,
-        patch(
-            "src.ingestion.gdelt.GdeltClient.fetch_articles", return_value=mock_gdelt_success
-        ) as mock_gdelt,
+    with patch(
+        "src.ingestion.newsdata.NewsDataClient.is_configured",
+        new_callable=PropertyMock,
+        return_value=False,
     ):
-        res = client.post("/api/v1/ingestion/refresh", json={"source_type": "all"})
-        assert res.status_code == 200
-        data = res.json()["data"]
-        assert data["all_succeeded"] is True
-        assert data["all_failed"] is False
-        assert mock_rss.called
-        assert mock_gdelt.called
-        assert CANONICAL_GDELT_NAME in data["summary"]
-        assert "The Hindu (National)" in data["summary"]
+        with (
+            patch(
+                "src.ingestion.rss.RssIngestionService.fetch_all", return_value=mock_rss_result
+            ) as mock_rss,
+            patch(
+                "src.ingestion.gdelt.GdeltClient.fetch_articles", return_value=mock_gdelt_success
+            ) as mock_gdelt,
+        ):
+            res = client.post("/api/v1/ingestion/refresh", json={"source_type": "all"})
+            assert res.status_code == 200
+            data = res.json()["data"]
+            assert data["all_succeeded"] is True
+            assert data["all_failed"] is False
+            assert mock_rss.called
+            assert mock_gdelt.called
+            assert CANONICAL_GDELT_NAME in data["summary"]
+            assert "The Hindu (National)" in data["summary"]
 
-    # Scenario 2: Partial Success (RSS succeeds, GDELT times out)
-    mock_gdelt_timeout = ProviderFetchResult(
-        source_id="gdelt_doc_api",
-        source_name=CANONICAL_GDELT_NAME,
-        source_type="gdelt",
-        status=STATUS_TIMEOUT,
-        items_count=0,
-        error_message="Connection timed out",
-    )
+        # Scenario 2: Partial Success (RSS succeeds, GDELT times out)
+        mock_gdelt_timeout = ProviderFetchResult(
+            source_id="gdelt_doc_api",
+            source_name=CANONICAL_GDELT_NAME,
+            source_type="gdelt",
+            status=STATUS_TIMEOUT,
+            items_count=0,
+            error_message="Connection timed out",
+        )
 
-    with (
-        patch("src.ingestion.rss.RssIngestionService.fetch_all", return_value=mock_rss_result),
-        patch("src.ingestion.gdelt.GdeltClient.fetch_articles", return_value=mock_gdelt_timeout),
-    ):
-        res_partial = client.post("/api/v1/ingestion/refresh", json={"source_type": "all"})
-        assert res_partial.status_code == 200
-        data_p = res_partial.json()["data"]
-        assert data_p["all_succeeded"] is False
-        assert data_p["all_failed"] is False  # Partial success!
-        assert "timeout" in data_p["summary"][CANONICAL_GDELT_NAME].lower()
-        assert "success" in data_p["summary"]["The Hindu (National)"].lower()
+        with (
+            patch("src.ingestion.rss.RssIngestionService.fetch_all", return_value=mock_rss_result),
+            patch(
+                "src.ingestion.gdelt.GdeltClient.fetch_articles", return_value=mock_gdelt_timeout
+            ),
+        ):
+            res_partial = client.post("/api/v1/ingestion/refresh", json={"source_type": "all"})
+            assert res_partial.status_code == 200
+            data_p = res_partial.json()["data"]
+            assert data_p["all_succeeded"] is False
+            assert data_p["all_failed"] is False  # Partial success!
+            assert "timeout" in data_p["summary"][CANONICAL_GDELT_NAME].lower()
+            assert "success" in data_p["summary"]["The Hindu (National)"].lower()
 
-    # Scenario 3: All Failed (Both RSS and GDELT fail)
-    mock_rss_failed = {
-        "articles": [],
-        "stats": {
-            "The Hindu (National)": {
-                "status": "provider_unavailable",
-                "count": 0,
-                "error": "HTTP 503",
-            }
-        },
-        "provider_results": {
-            "The Hindu (National)": ProviderFetchResult(
-                source_id="the_hindu",
-                source_name="The Hindu (National)",
-                source_type="rss",
-                status=STATUS_PROVIDER_UNAVAILABLE,
-                items_count=0,
-            )
-        },
-    }
+        # Scenario 3: All Failed (Both RSS and GDELT fail)
+        mock_rss_failed = {
+            "articles": [],
+            "stats": {
+                "The Hindu (National)": {
+                    "status": "provider_unavailable",
+                    "count": 0,
+                    "error": "HTTP 503",
+                }
+            },
+            "provider_results": {
+                "The Hindu (National)": ProviderFetchResult(
+                    source_id="the_hindu",
+                    source_name="The Hindu (National)",
+                    source_type="rss",
+                    status=STATUS_PROVIDER_UNAVAILABLE,
+                    items_count=0,
+                )
+            },
+        }
 
-    with (
-        patch("src.ingestion.rss.RssIngestionService.fetch_all", return_value=mock_rss_failed),
-        patch("src.ingestion.gdelt.GdeltClient.fetch_articles", return_value=mock_gdelt_timeout),
-    ):
-        res_fail = client.post("/api/v1/ingestion/refresh", json={"source_type": "all"})
-        assert res_fail.status_code == 200
-        data_f = res_fail.json()["data"]
-        assert data_f["all_succeeded"] is False
-        assert data_f["all_failed"] is True
+        with (
+            patch("src.ingestion.rss.RssIngestionService.fetch_all", return_value=mock_rss_failed),
+            patch(
+                "src.ingestion.gdelt.GdeltClient.fetch_articles", return_value=mock_gdelt_timeout
+            ),
+        ):
+            res_fail = client.post("/api/v1/ingestion/refresh", json={"source_type": "all"})
+            assert res_fail.status_code == 200
+            data_f = res_fail.json()["data"]
+            assert data_f["all_succeeded"] is False
+            assert data_f["all_failed"] is True

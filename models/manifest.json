@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "model_version": "liar-tfidf-logreg-v1.0",
+  "artifacts": {
+    "classifier.joblib": {
+      "sha256": "a2eec8be61ea9ae092d9b8840e961bef4f3207799a72200a1df528e358e09fa1",
+      "expected_class": "LogisticRegression",
+      "expected_module": "sklearn.linear_model._logistic"
+    },
+    "tfidf_vectorizer.joblib": {
+      "sha256": "666f43fe34eb5e01eb48879cec5ef019ade487a75759e61e33af9ddd40078143",
+      "expected_class": "TfidfVectorizer",
+      "expected_module": "sklearn.feature_extraction.text"
+    }
+  }
+}

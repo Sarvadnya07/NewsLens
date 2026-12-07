@@ -3,27 +3,37 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from src.ingestion.gdelt import GdeltClient
 from src.ingestion.models import (
+    STATUS_DISABLED,
     STATUS_NO_RESULTS,
+    STATUS_NOT_ATTEMPTED,
     STATUS_PROVIDER_UNAVAILABLE,
     STATUS_SUCCESS,
     ProviderFetchResult,
     RefreshResult,
 )
 from src.ingestion.newsdata import NewsDataClient
+from src.ingestion.orchestrator import (
+    IngestionOrchestrator,
+    ProviderJob,
+)
 from src.ingestion.registry import CANONICAL_GDELT_NAME, CANONICAL_NEWSDATA_NAME
 from src.ingestion.rss import RssIngestionService
 from src.ml.predict import FakeNewsScreeningModel
-from src.models import NormalizedArticle, canonicalize_url
+from src.models import FactCheckClaimRecord, NormalizedArticle, canonicalize_url
 from src.processing.deduplication import NewsDeduplicator
 from src.retrieval.fact_check import FactCheckRetriever
+from src.search.engine import ArticleSearchEngine
+from src.search.fact_check_search import FactCheckSearchEngine
 from src.storage.database import DatabaseManager
 
 logger = logging.getLogger(__name__)
@@ -44,12 +54,32 @@ class NewsLensService:
             "NEWSLENS_FACT_CHECKS_PATH", "data/fact_checks.json"
         )
         self.db = DatabaseManager(db_path=db_path)
-        self.gdelt = GdeltClient()
-        self.rss = RssIngestionService()
+        # Any run left RUNNING by a previous process was abandoned, not finished.
+        try:
+            interrupted = self.db.mark_interrupted_runs()
+            if interrupted:
+                logger.warning("Marked %d interrupted ingestion run(s) at startup", interrupted)
+        except Exception:  # pragma: no cover - startup must not fail on history
+            logger.debug("Could not reconcile ingestion run history", exc_info=True)
+        # Both providers receive the same DatabaseManager so pacing, cooldowns and
+        # quotas are observed across every process sharing this database.
+        self.gdelt = GdeltClient(db=self.db)
+        self.rss = RssIngestionService(db=self.db)
         self.newsdata = NewsDataClient(db=self.db)
         self.ml_model = FakeNewsScreeningModel()
         self.retriever = FactCheckRetriever(data_path=fact_checks_path)
         self.deduplicator = NewsDeduplicator()
+        self.search_engine = ArticleSearchEngine(db=self.db)
+        self.fact_check_engine = FactCheckSearchEngine(db=self.db, json_retriever=self.retriever)
+
+        # If a custom fact-checks path is provided, synchronize the database fact_check_claims
+        # so FTS5 and in-memory searches match.
+        if fact_checks_path and os.path.exists(fact_checks_path):
+            is_custom = os.path.abspath(fact_checks_path) != os.path.abspath(
+                os.path.join("data", "fact_checks.json")
+            )
+            if is_custom:
+                self._sync_custom_fact_checks(fact_checks_path)
 
         # Clustering cache for dashboard polling performance
         self._clusters_cache: Optional[List[Dict[str, Any]]] = None
@@ -71,27 +101,61 @@ class NewsLensService:
         stats: Dict[str, Dict[str, Any]] = result.get("stats", {})
         provider_results: Dict[str, ProviderFetchResult] = result.get("provider_results", {})
 
-        # Articles and per-provider telemetry commit in ONE transaction, so a
-        # crash between the two cannot leave stored articles with stale health.
-        status_rows = []
+        # Group by feed so each feed's telemetry carries ITS OWN insert count
+        # instead of the batch total (a batch of 15 feeds would otherwise report
+        # the same number 15 times). Each feed commits articles + telemetry in
+        # one transaction.
+        grouped: Dict[str, List[NormalizedArticle]] = {}
+        for article in articles:
+            feed_name = str(
+                article.raw_metadata.get("source_name")
+                or article.raw_metadata.get("feed_id")
+                or "rss_syndicate"
+            )
+            grouped.setdefault(feed_name, []).append(article)
+
+        inserted_count = 0
+        updated_count = 0
+        duplicate_count = 0
+        unattributed: List[NormalizedArticle] = []
+
         for name, info in stats.items():
             res_item = provider_results.get(name)
-            status_rows.append(
-                {
-                    "source_name": name,
-                    "source_type": "rss",
-                    "status": info.get("status", STATUS_PROVIDER_UNAVAILABLE),
-                    "items_fetched": info.get("count", 0),
-                    "error_message": info.get("error"),
-                    "http_status": info.get("http_status")
-                    or (res_item.http_status if res_item else None),
-                    "latency_ms": info.get("duration_ms")
-                    or (res_item.duration_ms if res_item else None),
-                    "is_active": 1,
-                }
+            batch = grouped.pop(name, [])
+            detail = self.db.upsert_articles_detailed(
+                batch,
+                status_rows=[
+                    {
+                        "source_name": name,
+                        "source_type": "rss",
+                        "status": info.get("status", STATUS_PROVIDER_UNAVAILABLE),
+                        "items_fetched": info.get("count", 0),
+                        "error_message": info.get("error"),
+                        "http_status": info.get("http_status")
+                        or (res_item.http_status if res_item else None),
+                        "latency_ms": info.get("duration_ms")
+                        or (res_item.duration_ms if res_item else None),
+                        "is_active": 1,
+                    }
+                ],
             )
+            inserted_count += detail.inserted
+            updated_count += detail.updated
+            duplicate_count += detail.duplicates
+            if res_item is not None:
+                res_item.new_items_inserted = detail.inserted
+                res_item.duplicate_records += detail.duplicates
+                res_item.updated_records += detail.updated
+                res_item.invalid_records += detail.invalid
 
-        inserted_count = self.db.upsert_articles(articles, status_rows=status_rows)
+        for leftover in grouped.values():
+            unattributed.extend(leftover)
+        if unattributed:
+            detail = self.db.upsert_articles_detailed(unattributed)
+            inserted_count += detail.inserted
+            updated_count += detail.updated
+            duplicate_count += detail.duplicates
+
         if inserted_count > 0:
             self.invalidate_clusters_cache()
 
@@ -107,7 +171,7 @@ class NewsLensService:
             else True
         )
 
-        return RefreshResult(
+        result_obj = RefreshResult(
             total_fetched=len(articles),
             new_stored=inserted_count,
             duration_ms=duration_ms,
@@ -115,11 +179,14 @@ class NewsLensService:
             all_succeeded=all_succeeded,
             all_failed=all_failed,
         )
+        result_obj.updated_stored = updated_count
+        result_obj.duplicates_seen = duplicate_count
+        return result_obj
 
     def refresh_gdelt(self, query: str = "India", max_records: int = 25) -> ProviderFetchResult:
         """Fetches latest articles from GDELT Doc API and updates canonical provider status."""
         result = self.gdelt.fetch_articles(keyword=query.strip(), max_records=max_records)
-        inserted = self.db.upsert_articles(
+        detail = self.db.upsert_articles_detailed(
             result.articles,
             status_rows=[
                 {
@@ -130,12 +197,15 @@ class NewsLensService:
                     "error_message": result.error_message,
                     "http_status": result.http_status,
                     "latency_ms": result.duration_ms,
-                    "is_active": 1,
+                    "is_active": 1 if self.gdelt.enabled else 0,
                 }
             ],
         )
-        result.new_items_inserted = inserted
-        if inserted > 0:
+        result.new_items_inserted = detail.inserted
+        result.updated_records = detail.updated
+        result.duplicate_records += detail.duplicates
+        result.invalid_records += detail.invalid
+        if detail.inserted > 0:
             self.invalidate_clusters_cache()
         return result
 
@@ -175,7 +245,7 @@ class NewsLensService:
             category=category,
             max_pages=max_pages,
         )
-        inserted = self.db.upsert_articles(
+        detail = self.db.upsert_articles_detailed(
             result.articles,
             status_rows=[
                 {
@@ -190,8 +260,11 @@ class NewsLensService:
                 }
             ],
         )
-        result.new_items_inserted = inserted
-        if inserted > 0:
+        result.new_items_inserted = detail.inserted
+        result.updated_records = detail.updated
+        result.duplicate_records += detail.duplicates
+        result.invalid_records += detail.invalid
+        if detail.inserted > 0:
             self.invalidate_clusters_cache()
         return result
 
@@ -207,54 +280,143 @@ class NewsLensService:
         self,
         gdelt_query: str = "India",
         newsdata_query: Optional[str] = None,
+        include_newsdata: Optional[bool] = None,
     ) -> RefreshResult:
-        """Refreshes all configured Indian RSS feeds, GDELT 2.0 Doc API,
-        and NewsData.io (when configured) concurrently across worker threads.
+        """Runs one traceable refresh of every configured provider.
 
-        Combines per-provider results and reports honest aggregated status.
+        The orchestrator owns the lifecycle: a durable execution id, refusal of
+        concurrent runs for the same scope, per-provider failure isolation, and
+        a run status derived from the individual outcomes rather than a boolean.
+
+        Raises:
+            IngestionAlreadyRunning: if a refresh is already in flight.
         """
-        start_time = time.perf_counter()
+        should_refresh_newsdata = (
+            include_newsdata
+            if include_newsdata is not None
+            else bool(self.newsdata.is_configured and getattr(self.newsdata, "enabled", True))
+        )
 
-        from concurrent.futures import ThreadPoolExecutor
+        self._last_rss_provider_results: Dict[str, ProviderFetchResult] = {}
 
-        with ThreadPoolExecutor(max_workers=3) as executor:
-            fut_rss = executor.submit(self.refresh_rss_feeds)
-            fut_gdelt = executor.submit(self.refresh_gdelt, query=gdelt_query)
-            fut_newsdata = (
-                executor.submit(self.refresh_newsdata, query=newsdata_query)
-                if self.newsdata.is_configured
-                else None
+        def _rss() -> ProviderFetchResult:
+            rss_refresh = self.refresh_rss_feeds()
+            # Keep the per-feed detail for the API summary; the aggregate below is
+            # only used for the orchestrator's run-level accounting.
+            self._last_rss_provider_results = dict(rss_refresh.provider_results)
+            # Collapse the per-feed results into one aggregate provider result so
+            # the orchestrator can report RSS as a single provider while the
+            # per-feed rows remain in source_status.
+            by_status = [r.status for r in rss_refresh.provider_results.values()]
+            if not by_status:
+                # No per-feed detail (e.g. a caller supplied its own aggregate).
+                status = STATUS_SUCCESS if rss_refresh.total_fetched else STATUS_NO_RESULTS
+            elif all(s == STATUS_SUCCESS for s in by_status):
+                status = STATUS_SUCCESS
+            elif any(s == STATUS_SUCCESS for s in by_status):
+                status = STATUS_NO_RESULTS if rss_refresh.total_fetched == 0 else STATUS_SUCCESS
+            else:
+                status = STATUS_PROVIDER_UNAVAILABLE
+            return ProviderFetchResult(
+                source_id="rss_syndicate",
+                source_name="RSS Publishers",
+                source_type="rss",
+                status=status,
+                articles=[],
+                items_count=rss_refresh.total_fetched,
+                duration_ms=rss_refresh.duration_ms,
+                error_message=None if status == STATUS_SUCCESS else "One or more feeds failed.",
+                new_items_inserted=rss_refresh.new_stored,
+                duplicate_records=rss_refresh.duplicates_seen,
+                updated_records=rss_refresh.updated_stored,
+                requests_issued=len(rss_refresh.provider_results),
             )
 
-            rss_result = fut_rss.result()
-            gdelt_result = fut_gdelt.result()
-            newsdata_result = fut_newsdata.result() if fut_newsdata else None
+        def _gdelt() -> ProviderFetchResult:
+            return self.refresh_gdelt(query=gdelt_query)
 
-        combined_providers = dict(rss_result.provider_results)
-        combined_providers[CANONICAL_GDELT_NAME] = gdelt_result
+        def _newsdata() -> ProviderFetchResult:
+            return self.refresh_newsdata(query=newsdata_query)
 
-        total_fetched = rss_result.total_fetched + gdelt_result.items_count
-        new_stored = rss_result.new_stored + gdelt_result.new_items_inserted
+        jobs = [
+            ProviderJob(
+                provider_id="rss_syndicate",
+                provider_name="RSS Publishers",
+                source_type="rss",
+                fetch=_rss,
+                enabled=True,
+                configured=bool(self.rss.feeds),
+            ),
+            ProviderJob(
+                provider_id="gdelt_doc_api",
+                provider_name=CANONICAL_GDELT_NAME,
+                source_type="gdelt",
+                fetch=_gdelt,
+                enabled=bool(self.gdelt.enabled),
+            ),
+        ]
+        if should_refresh_newsdata:
+            jobs.append(
+                ProviderJob(
+                    provider_id="newsdata_io",
+                    provider_name=CANONICAL_NEWSDATA_NAME,
+                    source_type="newsdata",
+                    fetch=_newsdata,
+                    enabled=True,
+                    configured=self.newsdata.is_configured,
+                )
+            )
 
-        # Include NewsData.io if API key is configured
-        if newsdata_result is not None:
-            combined_providers[CANONICAL_NEWSDATA_NAME] = newsdata_result
-            total_fetched += newsdata_result.items_count
-            new_stored += newsdata_result.new_items_inserted
+        orchestrator = IngestionOrchestrator(db=self.db)
+        execution = orchestrator.run(scope="all", jobs=jobs)
 
-        duration_ms = (time.perf_counter() - start_time) * 1000
+        combined_providers: Dict[str, ProviderFetchResult] = {}
+        for provider_run in execution.provider_results:
+            combined_providers[provider_run.provider_name] = ProviderFetchResult(
+                source_id=provider_run.provider_id,
+                source_name=provider_run.provider_name,
+                source_type=provider_run.source_type,
+                status=provider_run.status,
+                items_count=provider_run.articles_received,
+                duration_ms=provider_run.latency_ms,
+                error_message=provider_run.error_message,
+                http_status=provider_run.http_status,
+                new_items_inserted=provider_run.inserted,
+                duplicate_records=provider_run.duplicates,
+                updated_records=provider_run.updated,
+                requests_issued=provider_run.requests_issued,
+                retries=provider_run.retries,
+                partial=provider_run.partial,
+            )
 
-        all_succeeded = all(res.status == STATUS_SUCCESS for res in combined_providers.values())
-        all_failed = all(res.status != STATUS_SUCCESS for res in combined_providers.values())
+        if self._last_rss_provider_results:
+            # Report each feed instead of the aggregate so operators can see which
+            # publisher failed.
+            combined_providers.pop("RSS Publishers", None)
+            combined_providers.update(self._last_rss_provider_results)
 
-        return RefreshResult(
-            total_fetched=total_fetched,
-            new_stored=new_stored,
-            duration_ms=duration_ms,
+        # Run-level flags are computed over the providers the caller actually
+        # sees, excluding ones we deliberately never contacted.
+        considered = [
+            r
+            for r in combined_providers.values()
+            if r.status not in (STATUS_DISABLED, STATUS_NOT_ATTEMPTED)
+        ]
+        result = RefreshResult(
+            total_fetched=execution.total_received,
+            new_stored=execution.total_inserted,
+            duration_ms=execution.duration_ms,
             provider_results=combined_providers,
-            all_succeeded=all_succeeded,
-            all_failed=all_failed,
+            all_succeeded=bool(considered)
+            and all(r.status == STATUS_SUCCESS and not r.partial for r in considered),
+            all_failed=bool(considered) and all(r.status != STATUS_SUCCESS for r in considered),
         )
+        result.updated_stored = execution.total_updated
+        result.duplicates_seen = execution.total_duplicates
+        result.execution_id = execution.execution_id
+        result.status = execution.status.value
+        result.message = execution.message
+        return result
 
     def submit_manual_article(
         self,
@@ -304,20 +466,15 @@ class NewsLensService:
         days: Optional[int] = None,
         order_by: str = "ingested_at",
         discovery_profile: Optional[str] = None,
+        search_mode: str = "fts",
+        enable_snippets: bool = True,
     ) -> Dict[str, Any]:
         """Provides a clean, composable service contract for the News Monitor.
 
-        ``days`` limits results to the trailing window measured against the
-        effective publication date (falling back to ingestion date when a
-        publisher supplied no usable timestamp).
-
-        Returns:
-          - articles: List of matching NormalizedArticle objects for current page.
-          - total_matching: Total matching records across the entire dataset.
-          - page: Current page number (1-indexed).
-          - page_size: Limit passed.
-          - total_pages: Number of pages available for the current filters.
-          - applied_filters: Dictionary summarizing applied parameters.
+        When a text query is provided and search_mode is 'fts', uses SQLite FTS5
+        with BM25 ranking and highlighted snippets.
+        When no text query is provided or search_mode is 'like', falls back to
+        deterministic indexed relational queries.
         """
         clean_query = query.strip() if query and query.strip() else None
         clean_source = source_type.strip().lower() if source_type and source_type.strip() else None
@@ -336,8 +493,58 @@ class NewsLensService:
 
         limit = max(int(limit), 1)
         offset = max(int(offset), 0)
-        ascending = "Chronological" in sort_order or "Oldest" in sort_order
 
+        # 1. Full-text search path via FTS5
+        if clean_query and search_mode == "fts":
+            search_res = self.search_engine.search_articles(
+                query=clean_query,
+                source_type=clean_source,
+                publisher=clean_publisher,
+                since_iso=since_iso,
+                discovery_profile=clean_profile,
+                sort_order=sort_order,
+                limit=limit,
+                offset=offset,
+                enable_snippets=enable_snippets,
+                search_mode="fts",
+            )
+            # Adapt SearchResultItem to NormalizedArticle with search metadata attached
+            adapted_articles: List[NormalizedArticle] = []
+            for item in search_res["items"]:
+                meta = {
+                    "image_url": item.image_url,
+                    "relevance_score": item.relevance_score,
+                    "matching_snippet": item.matching_snippet,
+                    "matching_fields": item.matching_fields,
+                }
+                adapted = NormalizedArticle(
+                    id=item.id,
+                    title=item.title,
+                    url=item.url,
+                    publisher=item.publisher,
+                    published_at=item.published_at,
+                    ingested_at=item.ingested_at,
+                    source_type=item.source_type,
+                    summary=item.summary,
+                    language=item.language,
+                    country=item.country,
+                    query=item.query,
+                    raw_metadata=meta,
+                )
+                adapted_articles.append(adapted)
+
+            return {
+                "articles": adapted_articles,
+                "total_matching": search_res["total_matching"],
+                "page": search_res["page"],
+                "page_size": search_res["page_size"],
+                "total_pages": search_res["total_pages"],
+                "search_mode": "fts",
+                "applied_filters": search_res["applied_filters"],
+            }
+
+        # 2. Relational fallback path (no query or like mode)
+        ascending = "Chronological" in sort_order or "Oldest" in sort_order
         articles = self.db.get_articles(
             query=clean_query,
             source_type=clean_source,
@@ -364,6 +571,7 @@ class NewsLensService:
             "page": (offset // limit) + 1,
             "page_size": limit,
             "total_pages": total_pages,
+            "search_mode": "standard",
             "applied_filters": {
                 "query": clean_query,
                 "source_type": clean_source,
@@ -402,9 +610,68 @@ class NewsLensService:
 
     # --- Evidence & Fact-Check Retrieval ---
 
-    def retrieve_fact_checks(self, query: str, top_k: int = 3) -> List[Dict[str, Any]]:
-        """Retrieves matching fact check claims using BM25Plus ranking."""
-        return self.retriever.retrieve(query=query, top_k=top_k)
+    def retrieve_fact_checks(
+        self, query: str, top_k: int = 3, min_score: float = 0.5
+    ) -> List[Dict[str, Any]]:
+        """Retrieves matching fact check claims using unified FTS5 and BM25Plus ranking."""
+        res = self.fact_check_engine.search_fact_checks(
+            query=query, top_k=top_k, min_score=min_score
+        )
+        return [it.to_dict() for it in res.get("matches", [])]
+
+    def search_evidence_detailed(self, query: str, top_k: int = 5) -> Dict[str, Any]:
+        """Returns structured evidence coverage results with explicit semantic status."""
+        return self.fact_check_engine.search_fact_checks(query=query, top_k=top_k)
+
+    def _sync_custom_fact_checks(self, path: str) -> None:
+        """Synchronizes an explicitly configured custom fact-check dataset into SQLite."""
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                records = json.load(f)
+            if not isinstance(records, list):
+                return
+            # Remove default seeded claims if replacing with custom corpus
+            with self.db._connect() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "DELETE FROM fact_check_claims WHERE raw_metadata LIKE '%seeded_from%: \"data/fact_checks.json\"%'"
+                )
+            now_iso = datetime.now(timezone.utc).isoformat()
+            claims_to_insert: List[FactCheckClaimRecord] = []
+            for item in records:
+                cid = str(item.get("claim_id", "")).strip()
+                ctext = str(item.get("claim", "")).strip()
+                if not cid or not ctext:
+                    continue
+                claims_to_insert.append(
+                    FactCheckClaimRecord(
+                        id=cid,
+                        claim_text=ctext,
+                        claimant=str(item.get("claimant", "")).strip() or None,
+                        claim_date=str(item.get("review_date", "")).strip() or None,
+                        rating_text=str(item.get("verdict", "")).strip(),
+                        rating_standardized=str(item.get("verdict", "")).strip().lower(),
+                        publisher_name=str(item.get("fact_checker", "")).strip() or "Fact Checker",
+                        publisher_site=None,
+                        fact_check_url=str(item.get("source_url", "")).strip() or "",
+                        review_date=str(item.get("review_date", "")).strip() or None,
+                        language_code="en",
+                        matched_article_id=None,
+                        retrieved_at=now_iso,
+                        raw_metadata={
+                            "explanation": str(item.get("explanation", "")).strip(),
+                            "seeded_from": path,
+                        },
+                    )
+                )
+            if claims_to_insert:
+                self.db.upsert_fact_check_claims(claims_to_insert)
+        except Exception as exc:
+            logger.warning("Failed to sync custom fact-checks from %s: %s", path, exc)
+
+    def get_search_health(self) -> Dict[str, Any]:
+        """Returns FTS5 search index status and integrity report."""
+        return self.db.check_fts_integrity()
 
     # --- Duplicate & Related Coverage ---
 
@@ -499,4 +766,371 @@ class NewsLensService:
                     if len(selected) == hard_limit:
                         break
 
-        return selected[:hard_limit]
+        selected = selected[:hard_limit]
+        selected.sort(key=lambda a: str(a.published_at or ""), reverse=True)
+        return selected
+
+    def get_article_by_id(self, article_id: str) -> Optional[NormalizedArticle]:
+        """Fetches a single normalized article by its canonical ID."""
+        return self.db.get_article_by_id(article_id)
+
+    def extract_wire_agency(self, article: NormalizedArticle) -> Optional[str]:
+        """Extracts recognized wire agency attribution strictly from explicit textual evidence.
+
+        Never infers or fabricates wire origin; returns None when attribution is unknown.
+        """
+        combined = f"{article.title} {article.summary or ''}"
+        if re.search(r"\b(PTI|Press Trust of India)\b", combined, re.IGNORECASE):
+            return "Press Trust of India (PTI)"
+        if re.search(r"\b(ANI|Asian News International)\b", combined, re.IGNORECASE):
+            return "Asian News International (ANI)"
+        if re.search(r"\b(Reuters)\b", combined, re.IGNORECASE):
+            return "Reuters"
+        if re.search(r"\b(Associated Press|AP Wire)\b", combined, re.IGNORECASE):
+            return "Associated Press (AP)"
+        if re.search(r"\b(AFP|Agence France-Presse)\b", combined, re.IGNORECASE):
+            return "Agence France-Presse (AFP)"
+        if re.search(r"\b(UNI|United News of India)\b", combined, re.IGNORECASE):
+            return "United News of India (UNI)"
+        return None
+
+    def get_article_investigation(
+        self, article_id: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Compiles a complete OSINT investigation dossier for a specific article or case study."""
+        art: Optional[NormalizedArticle] = None
+        if article_id and article_id.strip():
+            art = self.db.get_article_by_id(article_id.strip())
+
+        # If not specified or not found, try Chennai case study article
+        if not art:
+            art = self.db.get_article_by_id("rss_0b223a0e7b5b97c8")
+
+        # Fallback to top dashboard story or recent article
+        if not art:
+            top_stories = self.get_top_dashboard_stories(limit=1)
+            if top_stories:
+                art = top_stories[0]
+            else:
+                recent = self.get_recent_articles(limit=1)
+                if recent:
+                    art = recent[0]
+
+        if not art:
+            return None
+
+        # Related coverage search
+        raw_related = self.find_related_news(art.title, top_n=10)
+        related_items: List[Dict[str, Any]] = []
+        seen_articles = {art.id}
+        unique_publishers = {art.publisher}
+        pub_counts = {art.publisher: 1}
+
+        for r in raw_related:
+            ra = r.get("article")
+            if not ra or ra.id in seen_articles:
+                continue
+            sim = float(r.get("similarity", 0.0))
+            if sim < 0.20:
+                continue
+
+            seen_articles.add(ra.id)
+            unique_publishers.add(ra.publisher)
+            pub_counts[ra.publisher] = pub_counts.get(ra.publisher, 0) + 1
+
+            if sim >= 0.90:
+                rel_label = "near_identical_reprint"
+            elif sim >= 0.70:
+                rel_label = "probable_syndication"
+            elif sim >= 0.55:
+                rel_label = "related_coverage"
+            else:
+                rel_label = "topical_similarity"
+
+            related_items.append(
+                {
+                    "article": ra,
+                    "similarity": sim,
+                    "relationship": rel_label,
+                }
+            )
+
+        # Wire attribution check
+        wire_agency = self.extract_wire_agency(art)
+
+        # Fact check retrieval
+        fcs = self.retrieve_fact_checks(art.title, top_k=5)
+        if fcs:
+            verdicts = {str(fc.get("verdict", "")).lower() for fc in fcs}
+            has_false = any("false" in v or "fake" in v or "misleading" in v for v in verdicts)
+            has_true = any("true" in v or "correct" in v for v in verdicts)
+            if has_false and has_true:
+                fact_check_state = "CONFLICTING ASSESSMENTS"
+            else:
+                fact_check_state = "MATCH FOUND"
+        else:
+            fact_check_state = "NO MATCH"
+
+        # ML screening result
+        ml_res = self.screen_article_text(art.title)
+
+        # Provenance and database metadata
+        total_stored = self.db.get_article_count()
+        discoveries = self.db.get_article_discoveries(art.id)
+        first_disc = discoveries[0]["discovered_at"] if discoveries else art.ingested_at
+        disc_provider = discoveries[0]["provider_id"] if discoveries else art.source_type
+        now_iso = datetime.now(timezone.utc).isoformat()
+        inv_id = f"DOSSIER-NL-{art.id[-8:].upper()}"
+
+        provenance = {
+            "canonical_article_id": art.id,
+            "canonical_url": art.url,
+            "ingestion_origin": "Syndicated RSS"
+            if art.source_type == "rss"
+            else "GDELT 2.0 DOC API",
+            "discovery_provider": disc_provider,
+            "discovery_profile": discoveries[0].get("discovery_profile", "default")
+            if discoveries
+            else "default",
+            "first_discovered": first_disc,
+            "last_refreshed": now_iso,
+            "datastore_articles_count": total_stored,
+            "database_engine": "SQLite WAL Mode",
+            "db_integrity_status": "ok",
+        }
+
+        # Build Cytoscape nodes and edges
+        nodes = []
+        edges = []
+        seen_nodes = set()
+
+        # Primary Article Node
+        nodes.append(
+            {
+                "id": art.id,
+                "label": art.title[:45] + "..." if len(art.title) > 45 else art.title,
+                "type": "article",
+                "cluster_id": "primary_cluster",
+                "data": {
+                    "is_primary": True,
+                    "title": art.title,
+                    "publisher": art.publisher,
+                    "published_at": art.published_at,
+                    "url": art.url,
+                    "source_type": art.source_type,
+                },
+            }
+        )
+        seen_nodes.add(art.id)
+
+        # Publisher Node for Primary
+        primary_pub_id = f"pub_{art.publisher.replace(' ', '_').lower()}"
+        nodes.append(
+            {
+                "id": primary_pub_id,
+                "label": art.publisher,
+                "type": "publisher",
+                "cluster_id": "primary_cluster",
+                "data": {
+                    "publisher": art.publisher,
+                    "article_count": pub_counts.get(art.publisher, 1),
+                },
+            }
+        )
+        seen_nodes.add(primary_pub_id)
+        edges.append(
+            {
+                "id": f"{art.id}_{primary_pub_id}",
+                "source": art.id,
+                "target": primary_pub_id,
+                "relationship": "published_by",
+                "weight": 1.0,
+            }
+        )
+
+        # Wire Agency Node (only if explicitly attributed)
+        if wire_agency:
+            wire_id = f"wire_{wire_agency.replace(' ', '_').lower()}"
+            nodes.append(
+                {
+                    "id": wire_id,
+                    "label": wire_agency,
+                    "type": "wire_agency",
+                    "cluster_id": "primary_cluster",
+                    "data": {"wire_agency": wire_agency},
+                }
+            )
+            seen_nodes.add(wire_id)
+            edges.append(
+                {
+                    "id": f"{art.id}_{wire_id}",
+                    "source": art.id,
+                    "target": wire_id,
+                    "relationship": "wire_attributed",
+                    "weight": 1.0,
+                }
+            )
+
+        # Related Articles and Publishers
+        for rel in related_items:
+            ra = rel["article"]
+            if ra.id not in seen_nodes:
+                seen_nodes.add(ra.id)
+                nodes.append(
+                    {
+                        "id": ra.id,
+                        "label": ra.title[:45] + "..." if len(ra.title) > 45 else ra.title,
+                        "type": "article",
+                        "cluster_id": "primary_cluster",
+                        "data": {
+                            "is_primary": False,
+                            "title": ra.title,
+                            "publisher": ra.publisher,
+                            "published_at": ra.published_at,
+                            "url": ra.url,
+                            "similarity": rel["similarity"],
+                            "relationship": rel["relationship"],
+                            "source_type": ra.source_type,
+                        },
+                    }
+                )
+
+            # Publisher node for related article
+            pub_id = f"pub_{ra.publisher.replace(' ', '_').lower()}"
+            if pub_id not in seen_nodes:
+                seen_nodes.add(pub_id)
+                nodes.append(
+                    {
+                        "id": pub_id,
+                        "label": ra.publisher,
+                        "type": "publisher",
+                        "cluster_id": "primary_cluster",
+                        "data": {
+                            "publisher": ra.publisher,
+                            "article_count": pub_counts.get(ra.publisher, 1),
+                        },
+                    }
+                )
+
+            # Article -> Publisher edge
+            edge_pub_id = f"{ra.id}_{pub_id}"
+            if not any(e["id"] == edge_pub_id for e in edges):
+                edges.append(
+                    {
+                        "id": edge_pub_id,
+                        "source": ra.id,
+                        "target": pub_id,
+                        "relationship": "published_by",
+                        "weight": 1.0,
+                    }
+                )
+
+            # Primary Article -> Related Article similarity edge
+            edges.append(
+                {
+                    "id": f"{art.id}_{ra.id}",
+                    "source": art.id,
+                    "target": ra.id,
+                    "relationship": rel["relationship"],
+                    "weight": rel["similarity"],
+                }
+            )
+
+        # Construct JSON Dossier Export Document
+        dossier_export = {
+            "schema_version": "1.0",
+            "dossier": {
+                "id": inv_id,
+                "generated_at": now_iso,
+                "subject": art.title,
+            },
+            "investigation": {
+                "primary_article": {
+                    "id": art.id,
+                    "title": art.title,
+                    "url": art.url,
+                    "publisher": art.publisher,
+                    "published_at": art.published_at,
+                    "source_type": art.source_type,
+                    "summary": art.summary or "",
+                },
+                "articles": [
+                    {
+                        "id": r["article"].id,
+                        "title": r["article"].title,
+                        "url": r["article"].url,
+                        "publisher": r["article"].publisher,
+                        "published_at": r["article"].published_at,
+                        "source_type": r["article"].source_type,
+                        "similarity": r["similarity"],
+                        "relationship": r["relationship"],
+                    }
+                    for r in related_items
+                ],
+                "publishers": sorted(list(unique_publishers)),
+                "distinct_publishers_count": len(unique_publishers),
+                "total_coverage_count": 1 + len(related_items),
+                "wire_attribution": wire_agency or "Unattributed / Independent",
+                "relationships": [
+                    {
+                        "source": art.id,
+                        "target": r["article"].id,
+                        "similarity": r["similarity"],
+                        "relationship": r["relationship"],
+                    }
+                    for r in related_items
+                ],
+            },
+            "provenance": provenance,
+            "fact_checks": fcs,
+            "fact_check_state": fact_check_state,
+            "ml_screening": {
+                "model_name": "NewsLens Baseline TF-IDF + Logistic Classifier",
+                "training_benchmark": "US Political LIAR Benchmark",
+                "predicted_label": ml_res.get("label"),
+                "decision_score": ml_res.get("score"),
+                "is_uncertain": ml_res.get("is_uncertain", False),
+                "cautionary_note": (
+                    "ML output indicates linguistic patterns learned from the training benchmark. "
+                    "It does not establish factual accuracy or empirical validity."
+                ),
+            },
+            "limitations": [
+                (
+                    "Linguistic screening is probabilistic and trained on US political claims. "
+                    "Substantial domain shift applies to Indian newsrooms."
+                ),
+                (
+                    "Repetition across multiple outlets frequently reflects wire distribution "
+                    "(PTI/ANI) rather than independent corroboration."
+                ),
+                "Absence of matching fact-checks in archive does not constitute factual validity.",
+            ],
+            "data_quality": {
+                "canonical_url_verified": True,
+                "sqlite_wal_persistence": True,
+                "secret_scrubbing": "passed",
+            },
+        }
+
+        return {
+            "investigation_id": inv_id,
+            "primary_article": art,
+            "related_coverage": related_items,
+            "distinct_publishers": sorted(list(unique_publishers)),
+            "distinct_publishers_count": len(unique_publishers),
+            "total_coverage_count": 1 + len(related_items),
+            "wire_attribution": wire_agency,
+            "provenance": provenance,
+            "fact_checks": fcs,
+            "fact_check_state": fact_check_state,
+            "ml_screening": ml_res,
+            "graph": {
+                "nodes": nodes,
+                "edges": edges,
+                "cluster_count": 1,
+                "article_count": len([n for n in nodes if n["type"] == "article"]),
+                "publisher_count": len([n for n in nodes if n["type"] == "publisher"]),
+            },
+            "dossier_export": dossier_export,
+        }

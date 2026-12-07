@@ -1,0 +1,123 @@
+# ==============================================================================
+# NewsLens India — Production Docker Compose Orchestration
+# Isolated internal networking, single SQLite writer, persistent storage
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------------------------------
+  # Backend API Service (FastAPI + SQLite WAL + Ingestion Pipeline)
+  # ----------------------------------------------------------------------------
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: newslens-api
+    restart: unless-stopped
+    environment:
+      - APP_ENV=${APP_ENV:-production}
+      - APP_DEBUG=false
+      - NEWSLENS_DB_PATH=/app/data/newslens.db
+      - NEWSLENS_FACT_CHECKS_PATH=/app/data/fact_checks.json
+      - ADMIN_API_KEY=${ADMIN_API_KEY:-}
+      - ADMIN_API_KEY_FILE=${ADMIN_API_KEY_FILE:-}
+      - NEWSDATA_API_KEY=${NEWSDATA_API_KEY:-}
+      - NEWSDATA_API_KEY_FILE=${NEWSDATA_API_KEY_FILE:-}
+      - GDELT_ENABLED=${GDELT_ENABLED:-true}
+      - NEWSDATA_ENABLED=${NEWSDATA_ENABLED:-true}
+      - PIB_ENABLED=${PIB_ENABLED:-true}
+      - ABP_RSS_ENABLED=${ABP_RSS_ENABLED:-true}
+      - AMAR_UJALA_RSS_ENABLED=${AMAR_UJALA_RSS_ENABLED:-true}
+      - REQUIRE_ADMIN_AUTH_FOR_INGESTION=${REQUIRE_ADMIN_AUTH_FOR_INGESTION:-true}
+    volumes:
+      - newslens_data:/app/data
+    networks:
+      - newslens_internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1024M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ----------------------------------------------------------------------------
+  # Web & Reverse Proxy Service (React 19 SPA + Caddy Web Server & TLS)
+  # ----------------------------------------------------------------------------
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: newslens-web
+    restart: unless-stopped
+    ports:
+      - "${PORT:-80}:80"
+      - "${SSL_PORT:-443}:443"
+    environment:
+      - SERVER_NAME=${SERVER_NAME:-:80}
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - newslens_internal
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+# ------------------------------------------------------------------------------
+# Persistent Storage Volumes
+# ------------------------------------------------------------------------------
+volumes:
+  newslens_data:
+    name: newslens_data
+    driver: local
+  caddy_data:
+    name: newslens_caddy_data
+    driver: local
+  caddy_config:
+    name: newslens_caddy_config
+    driver: local
+
+# ------------------------------------------------------------------------------
+# Network Isolation (api is not bound to host port; accessed solely via web proxy)
+# ------------------------------------------------------------------------------
+networks:
+  newslens_internal:
+    name: newslens_internal
+    driver: bridge

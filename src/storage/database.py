@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Optional
 
 from src.ingestion.models import VALID_PROVIDER_STATUSES
-from src.models import NormalizedArticle, normalize_published_at
+from src.models import FactCheckClaimRecord, NormalizedArticle, normalize_published_at
 from src.storage.migrations import run_migrations
 
 logger = logging.getLogger(__name__)
@@ -121,7 +121,11 @@ class DatabaseManager:
             """)
             cursor.execute("""
                 CREATE INDEX IF NOT EXISTS idx_articles_ingested
-                ON articles(ingested_at DESC)
+                ON articles(ingested_at DESC, id ASC)
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_articles_url
+                ON articles(url)
             """)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS source_status (
@@ -698,6 +702,451 @@ class DatabaseManager:
             row = cursor.fetchone()
             return dict(row) if row else None
 
+    def get_provider_recent_history(self, provider_id: str, limit: int = 5) -> List[Dict[str, Any]]:
+        """Returns recent execution history records for a provider."""
+        try:
+            with self._connect() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT requested_at as timestamp, outcome as status, status_code as http_status, latency_ms FROM provider_request_log WHERE provider_id = ? ORDER BY requested_at DESC LIMIT ?",
+                    (provider_id, limit),
+                )
+                rows = cursor.fetchall()
+                return [dict(r) for r in rows]
+        except Exception:
+            return []
+
+    def acquire_provider_slot(
+        self,
+        provider_id: str,
+        min_interval_seconds: float = 0.0,
+        failure_threshold: int = 3,
+        cooldown_seconds: float = 60.0,
+    ) -> Dict[str, Any]:
+        """Acquire a provider slot under the durable rate gate."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            row = self.get_provider_runtime_state(provider_id)
+            circuit_state = str(row.get("circuit_state") or "closed") if row else "closed"
+            cooldown_remaining = 0.0
+            if row and row.get("circuit_until"):
+                try:
+                    until = datetime.fromisoformat(row["circuit_until"].replace("Z", "+00:00"))
+                    cooldown_remaining = max(
+                        (until - datetime.now(timezone.utc)).total_seconds(), 0.0
+                    )
+                except Exception:
+                    pass
+            if circuit_state == "open" and cooldown_remaining > 0:
+                return {
+                    "allowed": False,
+                    "circuit_state": "open",
+                    "cooldown_remaining_seconds": round(cooldown_remaining, 1),
+                    "wait_seconds": round(cooldown_remaining, 1),
+                    "reason": f"{provider_id} cooldown active",
+                }
+            if min_interval_seconds > 0 and row and row.get("last_request_at"):
+                try:
+                    last_req = datetime.fromisoformat(row["last_request_at"].replace("Z", "+00:00"))
+                    if (
+                        datetime.now(timezone.utc) - last_req
+                    ).total_seconds() < min_interval_seconds:
+                        wait = (
+                            min_interval_seconds
+                            - (datetime.now(timezone.utc) - last_req).total_seconds()
+                        )
+                        return {
+                            "allowed": False,
+                            "circuit_state": circuit_state,
+                            "cooldown_remaining_seconds": round(wait, 1),
+                            "wait_seconds": round(wait, 1),
+                            "reason": f"pacing {provider_id}",
+                        }
+                except Exception:
+                    pass
+            now_iso = datetime.now(timezone.utc).isoformat()
+            cursor.execute(
+                "UPDATE provider_runtime_state SET circuit_state = CASE WHEN circuit_state = 'open' THEN 'half_open' ELSE circuit_state END, consecutive_failures = 0, last_request_at = ?, last_outcome = NULL WHERE provider_id = ?",
+                (now_iso, provider_id),
+            )
+            conn.commit()
+            return {
+                "allowed": True,
+                "circuit_state": circuit_state,
+                "cooldown_remaining_seconds": 0.0,
+                "reason": None,
+            }
+
+    def record_provider_outcome(
+        self, provider_id: str, status: str, failure_threshold: int, cooldown_seconds: float
+    ) -> None:
+        """Record provider outcome and update circuit state."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT circuit_state, consecutive_failures, circuit_until FROM provider_runtime_state WHERE provider_id = ?",
+                (provider_id,),
+            )
+            row = cursor.fetchone()
+            if row:
+                current_state, consecutive_failures, circuit_until = row[0], row[1], row[2]
+            else:
+                current_state, consecutive_failures, circuit_until = "closed", 0, None
+            is_failure = status not in ("success", "no_results")
+            if is_failure:
+                consecutive_failures += 1
+                if consecutive_failures >= failure_threshold and current_state != "open":
+                    current_state = "open"
+                    circuit_until = (now + timedelta(seconds=cooldown_seconds)).isoformat()
+            else:
+                current_state, consecutive_failures, circuit_until = "closed", 0, None
+            cursor.execute("PRAGMA table_info(provider_runtime_state)")
+            cols = [col[1] for col in cursor.fetchall()]
+            if "updated_at" in cols:
+                cursor.execute(
+                    "INSERT INTO provider_runtime_state (provider_id, circuit_state, consecutive_failures, circuit_until, last_request_at, last_outcome, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider_id) DO UPDATE SET circuit_state = excluded.circuit_state, consecutive_failures = excluded.consecutive_failures, circuit_until = excluded.circuit_until, last_request_at = excluded.last_request_at, last_outcome = excluded.last_outcome, updated_at = excluded.updated_at",
+                    (
+                        provider_id,
+                        current_state,
+                        consecutive_failures,
+                        circuit_until,
+                        now_iso,
+                        status,
+                        now_iso,
+                    ),
+                )
+            else:
+                cursor.execute(
+                    "INSERT INTO provider_runtime_state (provider_id, circuit_state, consecutive_failures, circuit_until, last_request_at, last_outcome) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(provider_id) DO UPDATE SET circuit_state = excluded.circuit_state, consecutive_failures = excluded.consecutive_failures, circuit_until = excluded.circuit_until, last_request_at = excluded.last_request_at, last_outcome = excluded.last_outcome",
+                    (
+                        provider_id,
+                        current_state,
+                        consecutive_failures,
+                        circuit_until,
+                        now_iso,
+                        status,
+                    ),
+                )
+            conn.commit()
+
+    def reset_provider_runtime_state(self, provider_id: str) -> None:
+        """Reset provider runtime state."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE provider_runtime_state SET circuit_state = 'closed', consecutive_failures = 0, circuit_until = NULL, last_request_at = NULL, last_outcome = NULL WHERE provider_id = ?",
+                (provider_id,),
+            )
+            conn.commit()
+
+    def get_provider_runtime_state(self, provider_id: str) -> Optional[Dict[str, Any]]:
+        """Get provider runtime state."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT * FROM provider_runtime_state WHERE provider_id = ?", (provider_id,)
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def set_feed_cache(
+        self,
+        url: str,
+        etag: Optional[str] = None,
+        status: str = "200",
+        last_modified: Optional[str] = None,
+    ) -> None:
+        """Store feed caching metadata."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT OR REPLACE INTO feed_cache (url, etag, status, last_modified, fetched_at) VALUES (?, ?, ?, ?, ?)",
+                (url, etag, status, last_modified, datetime.now(timezone.utc).isoformat()),
+            )
+            conn.commit()
+
+    def get_feed_cache(self, url: str) -> Optional[Dict[str, Any]]:
+        """Get feed caching metadata."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT url, etag, status, last_modified, fetched_at FROM feed_cache WHERE url = ?",
+                (url,),
+            )
+            row = cursor.fetchone()
+            return (
+                {
+                    "url": row[0],
+                    "etag": row[1],
+                    "status": row[2],
+                    "last_modified": row[3],
+                    "fetched_at": row[4],
+                }
+                if row
+                else None
+            )
+
+    def claim_ingestion_run(
+        self,
+        execution_id: str,
+        scope: str = "all",
+        trigger: str = "manual",
+        stale_after_seconds: float = 3600.0,
+    ) -> bool:
+        """Claim an ingestion run."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT status, stale_after_at FROM ingestion_runs WHERE scope = ? AND status IN ('running', 'abandoned')",
+                (scope,),
+            )
+            row = cursor.fetchone()
+            if row:
+                if row[1]:
+                    try:
+                        if datetime.now(timezone.utc) > datetime.fromisoformat(
+                            row[1].replace("Z", "+00:00")
+                        ):
+                            return True
+                    except Exception:
+                        pass
+                return False
+            cursor.execute(
+                "INSERT INTO ingestion_runs (execution_id, scope, trigger, started_at, stale_after_at) VALUES (?, ?, ?, ?, ?)",
+                (
+                    execution_id,
+                    scope,
+                    trigger,
+                    datetime.now(timezone.utc).isoformat(),
+                    (
+                        datetime.now(timezone.utc) + timedelta(seconds=stale_after_seconds)
+                    ).isoformat(),
+                ),
+            )
+            conn.commit()
+            return True
+
+    def finish_ingestion_run(self, execution: Any) -> None:
+        """Finish an ingestion run."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE ingestion_runs SET status = ?, duration_seconds = (strftime('%s', 'now') - strftime('%s', started_at)), detail = ?, articles_inserted = ?, articles_received = ? WHERE execution_id = ?",
+                (
+                    execution.status.value,
+                    json.dumps(execution.to_dict()),
+                    execution.total_inserted,
+                    execution.total_received,
+                    execution.execution_id,
+                ),
+            )
+            conn.commit()
+
+    def mark_interrupted_runs(self) -> int:
+        """Mark abandoned/running ingestion runs as interrupted."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE ingestion_runs SET status = 'interrupted' WHERE status IN ('running', 'abandoned')"
+            )
+            affected = cursor.rowcount
+            conn.commit()
+            return affected
+
+    def list_ingestion_runs(
+        self, limit: Optional[int] = None, scope: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """List ingestion runs with optional scope filter and limit."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            query = "SELECT * FROM ingestion_runs"
+            params: List[Any] = []
+            if scope:
+                query += " WHERE scope = ?"
+                params.append(scope)
+            query += " ORDER BY started_at DESC"
+            if limit is not None:
+                query += " LIMIT ?"
+                params.append(int(limit))
+            cursor.execute(query, params)
+            return [dict(r) for r in cursor.fetchall()]
+
+    def get_ingestion_run(self, execution_id: str) -> Optional[Dict[str, Any]]:
+        """Get a specific ingestion run."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM ingestion_runs WHERE execution_id = ?", (execution_id,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            result = dict(row)
+            if result.get("detail") and isinstance(result["detail"], str):
+                try:
+                    result["detail"] = json.loads(result["detail"])
+                except Exception:
+                    pass
+            return result
+
+    def upsert_articles_detailed(
+        self,
+        articles: List[NormalizedArticle],
+        execution_id: Optional[str] = None,
+        status_rows: Optional[List[Dict[str, Any]]] = None,
+    ) -> Any:
+        """Persist a provider batch."""
+        from src.ingestion.contracts import PersistenceResult
+
+        result = PersistenceResult(execution_id=execution_id)
+        if not articles:
+            return result
+        for attempt in range(3):
+            try:
+                with self._connect() as conn:
+                    cursor = conn.cursor()
+                    result = self._persist_batch(cursor, articles)
+                    if status_rows:
+                        for row in status_rows:
+                            now_iso = datetime.now(timezone.utc).isoformat()
+                            cursor.execute(
+                                "INSERT INTO source_status (source_name, source_type, status, items_fetched, error_message, last_http_status, last_latency_ms, is_active, last_attempt_at, last_refresh_at, last_successful_refresh_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_name) DO UPDATE SET status=excluded.status, items_fetched=excluded.items_fetched, error_message=excluded.error_message, last_http_status=excluded.last_http_status, last_latency_ms=excluded.last_latency_ms, is_active=excluded.is_active, last_attempt_at=excluded.last_attempt_at, last_refresh_at=excluded.last_refresh_at",
+                                (
+                                    row.get("source_name", ""),
+                                    row.get("source_type", "rss"),
+                                    row.get("status", "pending"),
+                                    row.get("items_fetched", 0),
+                                    row.get("error_message"),
+                                    row.get("http_status"),
+                                    row.get("latency_ms"),
+                                    row.get("is_active", 1),
+                                    now_iso,
+                                    now_iso,
+                                    now_iso if row.get("status") == "success" else None,
+                                ),
+                            )
+                    conn.commit()
+                return result
+            except sqlite3.OperationalError as e:
+                if "locked" in str(e).lower() and attempt < 2:
+                    time.sleep(0.05 * (2**attempt))
+                    continue
+                raise
+        return result
+
+    def _persist_batch(
+        self,
+        cursor: sqlite3.Cursor,
+        articles: List[NormalizedArticle],
+        result: Optional[Any] = None,
+    ) -> Any:
+        """Write batch in transaction."""
+        from src.ingestion.contracts import PersistenceResult
+
+        stats = result or PersistenceResult()
+        stats.received += len(articles)
+        for article in articles:
+            try:
+                self._persist_article(cursor, article, stats)
+            except Exception:
+                stats.invalid += 1
+        return stats
+
+    def _persist_article(
+        self, cursor: sqlite3.Cursor, article: NormalizedArticle, stats: Any
+    ) -> None:
+        """Persist single article."""
+        title_val = article.title.strip() if isinstance(article.title, str) else "Untitled"
+        publisher_val = (
+            article.publisher.strip() if isinstance(article.publisher, str) else "Unknown"
+        )
+        raw_meta_json = json.dumps(article.raw_metadata or {})
+        origin_val = (
+            article.origin
+            if article.origin in ("rss", "gdelt", "newsdata", "manual", "unknown")
+            else (
+                article.source_type
+                if article.source_type in ("rss", "gdelt", "newsdata", "manual")
+                else "unknown"
+            )
+        )
+        existing = self._resolve_article_identity(
+            cursor, article.id, article.url or "", article.language or "en"
+        )
+        exists = existing is not None
+        target_id = str(existing["id"]) if existing else article.id
+        cursor.execute(
+            "INSERT INTO articles (id, title, url, publisher, published_at, ingested_at, source_type, summary, language, country, query, raw_metadata, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, url=excluded.url, publisher=excluded.publisher, published_at=excluded.published_at, summary=excluded.summary, query=excluded.query, raw_metadata=excluded.raw_metadata, origin=excluded.origin",
+            (
+                target_id,
+                title_val,
+                article.url or "",
+                publisher_val,
+                article.published_at or "",
+                article.ingested_at,
+                article.source_type,
+                article.summary or "",
+                article.language or "en",
+                article.country or "IN",
+                article.query or "",
+                raw_meta_json,
+                origin_val,
+            ),
+        )
+        prov_id = self._provider_id_for(article)
+        prof = str(article.raw_metadata.get("discovery_profile", "default"))
+        cursor.execute(
+            "INSERT INTO article_discoveries (article_id, provider_id, provider_article_id, discovery_profile, discovered_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(article_id, provider_id, discovery_profile) DO UPDATE SET provider_article_id = COALESCE(NULLIF(excluded.provider_article_id, ''), article_discoveries.provider_article_id), metadata_json = excluded.metadata_json",
+            (
+                target_id,
+                prov_id,
+                str(article.raw_metadata.get("article_id") or ""),
+                prof,
+                datetime.now(timezone.utc).isoformat(),
+                raw_meta_json,
+            ),
+        )
+        if not exists:
+            stats.inserted += 1
+        elif existing and (
+            (existing.get("title") or "") != (article.title.strip() or "Untitled")
+            or (existing.get("summary") or "") != (article.summary or "")
+            or (existing.get("publisher") or "") != (article.publisher.strip() or "Unknown")
+            or (existing.get("published_at") or "") != (article.published_at or "")
+        ):
+            stats.updated += 1
+        else:
+            stats.duplicates += 1
+
+    def _resolve_article_identity(
+        self, cursor: sqlite3.Cursor, article_id: str, url: str, language: str
+    ) -> Optional[Dict[str, Any]]:
+        """Find existing article row."""
+        cursor.execute(
+            "SELECT id, title, summary, publisher, published_at FROM articles WHERE id = ?",
+            (article_id,),
+        )
+        row = cursor.fetchone()
+        if not row and url:
+            cursor.execute(
+                "SELECT id, title, summary, publisher, published_at FROM articles WHERE url = ? AND COALESCE(language, 'en') = ? LIMIT 1",
+                (url, language or "en"),
+            )
+            row = cursor.fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def _provider_id_for(article: NormalizedArticle) -> str:
+        """Map article to provider."""
+        source = article.source_type
+        if source == "newsdata":
+            return "newsdata_io"
+        if source == "gdelt":
+            return "gdelt_doc_api"
+        if source == "rss":
+            return str(article.raw_metadata.get("feed_id", "rss_syndicate"))
+        return "manual_submission"
+
     def get_all_source_status(self) -> List[Dict[str, Any]]:
         """Returns all recorded source statuses ordered by most recent refresh."""
         with self._connect() as conn:
@@ -795,7 +1244,7 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT id, article_id, provider_id, provider_article_id, discovery_profile, discovered_at, metadata_json
+                SELECT article_id, provider_id, provider_article_id, discovery_profile, discovered_at, metadata_json
                 FROM article_discoveries
                 WHERE article_id = ?
                 ORDER BY discovered_at ASC
@@ -813,7 +1262,7 @@ class DatabaseManager:
                         pass
                 result.append(
                     {
-                        "id": r["id"],
+                        "id": r["article_id"],
                         "article_id": r["article_id"],
                         "provider_id": r["provider_id"],
                         "provider_article_id": r["provider_article_id"],
@@ -1157,3 +1606,264 @@ class DatabaseManager:
             "last_request_at": last_req[0] if last_req else None,
             "last_outcome": last_req[1] if last_req else None,
         }
+
+    # --- Full-Text Search (FTS5) Maintenance & Integrity ---
+
+    def rebuild_fts_indexes(self) -> Dict[str, Any]:
+        """Rebuilds FTS5 indexes from the underlying tables.
+
+        Guarantees that index corruption or drift can be safely healed
+        without data loss.
+        """
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            articles_rebuilt = False
+            fact_checks_rebuilt = False
+
+            # Check if articles_fts exists
+            cursor.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='articles_fts'")
+            if cursor.fetchone():
+                # For standalone FTS5 tables, repopulating from canonical tables guarantees
+                # all missing/orphaned/stale records are completely synchronized.
+                cursor.execute("DELETE FROM articles_fts")
+                cursor.execute(
+                    """
+                    INSERT INTO articles_fts(id, title, summary, publisher)
+                    SELECT id, title, COALESCE(summary, ''), COALESCE(publisher, '')
+                    FROM articles
+                    """
+                )
+                cursor.execute("INSERT INTO articles_fts(articles_fts) VALUES('optimize')")
+                articles_rebuilt = True
+
+            # Check if fact_check_claims_fts exists
+            cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fact_check_claims_fts'"
+            )
+            if cursor.fetchone():
+                cursor.execute("DELETE FROM fact_check_claims_fts")
+                cursor.execute(
+                    """
+                    INSERT INTO fact_check_claims_fts(id, claim_text, claimant, explanation, publisher_name)
+                    SELECT id, claim_text, COALESCE(claimant, ''),
+                           COALESCE(json_extract(raw_metadata, '$.explanation'), ''),
+                           COALESCE(publisher_name, '')
+                    FROM fact_check_claims
+                    """
+                )
+                cursor.execute(
+                    "INSERT INTO fact_check_claims_fts(fact_check_claims_fts) VALUES('optimize')"
+                )
+                fact_checks_rebuilt = True
+
+        return {
+            "success": True,
+            "articles_fts_rebuilt": articles_rebuilt,
+            "fact_check_claims_fts_rebuilt": fact_checks_rebuilt,
+        }
+
+    def check_fts_integrity(self, detailed: bool = False) -> Dict[str, Any]:
+        """Runs integrity-check on FTS5 virtual tables and compares relational vs FTS identities."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            articles_fts_ok = False
+            fc_fts_ok = False
+            articles_indexed = 0
+            articles_relational = 0
+            missing_articles = 0
+            orphaned_articles = 0
+
+            fc_indexed = 0
+            fc_relational = 0
+            missing_fc = 0
+            orphaned_fc = 0
+
+            cursor.execute("SELECT COUNT(*) FROM articles")
+            articles_relational = cursor.fetchone()[0]
+
+            cursor.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='articles_fts'")
+            if cursor.fetchone():
+                try:
+                    cursor.execute(
+                        "INSERT INTO articles_fts(articles_fts) VALUES('integrity-check')"
+                    )
+                    articles_fts_ok = True
+                except Exception as exc:
+                    logger.warning("articles_fts integrity check failed: %s", exc)
+                cursor.execute("SELECT COUNT(*) FROM articles_fts")
+                articles_indexed = cursor.fetchone()[0]
+
+                cursor.execute(
+                    "SELECT COUNT(*) FROM articles a WHERE NOT EXISTS (SELECT 1 FROM articles_fts f WHERE f.id = a.id)"
+                )
+                missing_articles = cursor.fetchone()[0]
+
+                cursor.execute(
+                    "SELECT COUNT(*) FROM articles_fts f WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = f.id)"
+                )
+                orphaned_articles = cursor.fetchone()[0]
+
+            cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fact_check_claims'"
+            )
+            if cursor.fetchone():
+                cursor.execute("SELECT COUNT(*) FROM fact_check_claims")
+                fc_relational = cursor.fetchone()[0]
+
+            cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fact_check_claims_fts'"
+            )
+            if cursor.fetchone():
+                try:
+                    cursor.execute(
+                        "INSERT INTO fact_check_claims_fts(fact_check_claims_fts) VALUES('integrity-check')"
+                    )
+                    fc_fts_ok = True
+                except Exception as exc:
+                    logger.warning("fact_check_claims_fts integrity check failed: %s", exc)
+                cursor.execute("SELECT COUNT(*) FROM fact_check_claims_fts")
+                fc_indexed = cursor.fetchone()[0]
+
+                cursor.execute(
+                    "SELECT COUNT(*) FROM fact_check_claims fc WHERE NOT EXISTS (SELECT 1 FROM fact_check_claims_fts f WHERE f.id = fc.id)"
+                )
+                missing_fc = cursor.fetchone()[0]
+
+                cursor.execute(
+                    "SELECT COUNT(*) FROM fact_check_claims_fts f WHERE NOT EXISTS (SELECT 1 FROM fact_check_claims fc WHERE fc.id = f.id)"
+                )
+                orphaned_fc = cursor.fetchone()[0]
+
+        is_consistent = (
+            articles_fts_ok
+            and fc_fts_ok
+            and missing_articles == 0
+            and orphaned_articles == 0
+            and missing_fc == 0
+            and orphaned_fc == 0
+        )
+
+        return {
+            "articles_fts_healthy": articles_fts_ok,
+            "articles_indexed_count": articles_indexed,
+            "articles_relational_count": articles_relational,
+            "articles_missing_count": missing_articles,
+            "articles_orphaned_count": orphaned_articles,
+            "fact_checks_fts_healthy": fc_fts_ok,
+            "fact_checks_indexed_count": fc_indexed,
+            "fact_checks_relational_count": fc_relational,
+            "fact_checks_missing_count": missing_fc,
+            "fact_checks_orphaned_count": orphaned_fc,
+            "all_healthy": is_consistent,
+        }
+
+    # --- Fact-Check Claims Storage Methods ---
+
+    def insert_fact_check_claim(self, claim: FactCheckClaimRecord) -> bool:
+        """Inserts a single fact-check claim record."""
+        return self.upsert_fact_check_claims([claim]) > 0
+
+    def upsert_fact_check_claims(self, claims: List[FactCheckClaimRecord]) -> int:
+        """Upserts a batch of fact check claims with conflict handling."""
+        if not claims:
+            return 0
+        inserted = 0
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            for c in claims:
+                raw_meta = json.dumps(c.raw_metadata or {})
+                cursor.execute(
+                    """
+                    INSERT INTO fact_check_claims (
+                        id, claim_text, claimant, claim_date, rating_text,
+                        rating_standardized, publisher_name, publisher_site,
+                        fact_check_url, review_date, language_code,
+                        matched_article_id, retrieved_at, raw_metadata
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        claim_text=excluded.claim_text,
+                        claimant=excluded.claimant,
+                        claim_date=excluded.claim_date,
+                        rating_text=excluded.rating_text,
+                        rating_standardized=excluded.rating_standardized,
+                        publisher_name=excluded.publisher_name,
+                        publisher_site=excluded.publisher_site,
+                        fact_check_url=excluded.fact_check_url,
+                        review_date=excluded.review_date,
+                        language_code=excluded.language_code,
+                        raw_metadata=excluded.raw_metadata
+                    """,
+                    (
+                        c.id,
+                        c.claim_text,
+                        c.claimant,
+                        c.claim_date,
+                        c.rating_text,
+                        c.rating_standardized,
+                        c.publisher_name,
+                        c.publisher_site,
+                        c.fact_check_url,
+                        c.review_date,
+                        c.language_code or "en",
+                        c.matched_article_id,
+                        c.retrieved_at,
+                        raw_meta,
+                    ),
+                )
+                if cursor.rowcount > 0:
+                    inserted += 1
+        return inserted
+
+    def get_fact_check_claims(self, limit: int = 50, offset: int = 0) -> List[FactCheckClaimRecord]:
+        """Retrieves paginated fact-check claims."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT
+                    id, claim_text, claimant, claim_date, rating_text,
+                    rating_standardized, publisher_name, publisher_site,
+                    fact_check_url, review_date, language_code,
+                    matched_article_id, retrieved_at, raw_metadata
+                FROM fact_check_claims
+                ORDER BY review_date DESC, retrieved_at DESC, id ASC
+                LIMIT ? OFFSET ?
+                """,
+                (max(limit, 1), max(offset, 0)),
+            )
+            rows = cursor.fetchall()
+            results = []
+            for r in rows:
+                meta = {}
+                if r["raw_metadata"]:
+                    try:
+                        meta = json.loads(r["raw_metadata"])
+                    except Exception:
+                        meta = {}
+                results.append(
+                    FactCheckClaimRecord(
+                        id=r["id"],
+                        claim_text=r["claim_text"],
+                        claimant=r["claimant"],
+                        claim_date=r["claim_date"],
+                        rating_text=r["rating_text"],
+                        rating_standardized=r["rating_standardized"],
+                        publisher_name=r["publisher_name"],
+                        publisher_site=r["publisher_site"],
+                        fact_check_url=r["fact_check_url"],
+                        review_date=r["review_date"],
+                        language_code=r["language_code"],
+                        matched_article_id=r["matched_article_id"],
+                        retrieved_at=r["retrieved_at"],
+                        raw_metadata=meta,
+                    )
+                )
+            return results
+
+    def count_fact_check_claims(self) -> int:
+        """Returns total number of stored fact-check claims."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) FROM fact_check_claims")
+            row = cursor.fetchone()
+            return int(row[0]) if row else 0

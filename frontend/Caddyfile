@@ -1,0 +1,39 @@
+# ==============================================================================
+# NewsLens India — Caddy Reverse Proxy & Static Asset Web Server
+# ==============================================================================
+
+{
+    admin off
+}
+
+{$SERVER_NAME::80} {
+    root * /srv
+    encode zstd gzip
+
+    # Reverse proxy API requests directly to FastAPI backend service
+    handle /api/* {
+        reverse_proxy api:8000 {
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+            header_up X-Real-IP {remote_host}
+        }
+    }
+
+    # Long-term cache headers for hashed Vite production assets
+    @static path /assets/*
+    header @static Cache-Control "public, max-age=31536000, immutable"
+
+    # Default SPA routing: serve matching file or fallback to index.html
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+
+    # Security headers
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+    }
+}

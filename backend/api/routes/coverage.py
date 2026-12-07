@@ -1,8 +1,8 @@
 """Coverage clustering, syndication detection, and graph topology API routes."""
 
-from typing import List
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.api.dependencies import get_news_service
 from backend.schemas.articles import ArticleResponse
@@ -10,8 +10,10 @@ from backend.schemas.common import APIResponse
 from backend.schemas.coverage import (
     CoverageCluster,
     CoverageGraphResponse,
+    CoverageInvestigationResponse,
     GraphEdge,
     GraphNode,
+    InvestigationDossier,
     RelatedArticleItem,
 )
 from src.services.news_service import NewsLensService
@@ -169,3 +171,113 @@ def get_coverage_graph(
             publisher_count=len(seen_publishers),
         )
     )
+
+
+@router.get("/investigation", response_model=APIResponse[CoverageInvestigationResponse])
+def get_coverage_investigation(
+    article_id: Optional[str] = Query(None, description="Canonical article ID to investigate"),
+    service: NewsLensService = Depends(get_news_service),
+):
+    """Compiles a complete OSINT investigation dossier for a specific article or case study."""
+    inv = service.get_article_investigation(article_id=article_id)
+    if not inv:
+        raise HTTPException(status_code=404, detail="No suitable article found for investigation")
+
+    pa = inv["primary_article"]
+    primary = ArticleResponse(
+        id=pa.id,
+        title=pa.title,
+        url=pa.url,
+        publisher=pa.publisher,
+        published_at=pa.published_at,
+        ingested_at=pa.ingested_at,
+        source_type=pa.source_type,
+        summary=pa.summary or "",
+        language=pa.language,
+        country=pa.country,
+        query=pa.query,
+    )
+
+    related = []
+    for r in inv["related_coverage"]:
+        ra = r["article"]
+        related.append(
+            RelatedArticleItem(
+                article=ArticleResponse(
+                    id=ra.id,
+                    title=ra.title,
+                    url=ra.url,
+                    publisher=ra.publisher,
+                    published_at=ra.published_at,
+                    ingested_at=ra.ingested_at,
+                    source_type=ra.source_type,
+                    summary=ra.summary or "",
+                    language=ra.language,
+                    country=ra.country,
+                    query=ra.query,
+                ),
+                similarity=float(r["similarity"]),
+                relationship=r["relationship"],
+            )
+        )
+
+    graph_nodes = [
+        GraphNode(
+            id=n["id"],
+            label=n["label"],
+            type=n["type"],
+            cluster_id=n.get("cluster_id"),
+            data=n.get("data", {}),
+        )
+        for n in inv["graph"]["nodes"]
+    ]
+
+    graph_edges = [
+        GraphEdge(
+            id=e["id"],
+            source=e["source"],
+            target=e["target"],
+            relationship=e["relationship"],
+            weight=float(e.get("weight", 1.0)),
+        )
+        for e in inv["graph"]["edges"]
+    ]
+
+    return APIResponse(
+        data=CoverageInvestigationResponse(
+            investigation_id=inv["investigation_id"],
+            primary_article=primary,
+            related_coverage=related,
+            distinct_publishers=inv["distinct_publishers"],
+            distinct_publishers_count=inv["distinct_publishers_count"],
+            total_coverage_count=inv["total_coverage_count"],
+            wire_attribution=inv["wire_attribution"],
+            provenance=inv["provenance"],
+            fact_checks=inv["fact_checks"],
+            fact_check_state=inv["fact_check_state"],
+            ml_screening=inv["ml_screening"],
+            graph=CoverageGraphResponse(
+                nodes=graph_nodes,
+                edges=graph_edges,
+                cluster_count=inv["graph"]["cluster_count"],
+                article_count=inv["graph"]["article_count"],
+                publisher_count=inv["graph"]["publisher_count"],
+            ),
+            dossier_export=inv["dossier_export"],
+        )
+    )
+
+
+@router.get("/dossier", response_model=APIResponse[InvestigationDossier])
+def get_investigation_dossier(
+    article_id: Optional[str] = Query(
+        None, description="Canonical article ID to export as dossier"
+    ),
+    service: NewsLensService = Depends(get_news_service),
+):
+    """Exports a validated, standalone OSINT investigation dossier document."""
+    inv = service.get_article_investigation(article_id=article_id)
+    if not inv:
+        raise HTTPException(status_code=404, detail="No suitable article found for dossier export")
+
+    return APIResponse(data=InvestigationDossier(**inv["dossier_export"]))

@@ -18,8 +18,13 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
 import requests
 
+from src.config import settings
+from src.ingestion import transport
 from src.ingestion.models import (
+    STATUS_AUTH_FAILED,
     STATUS_DISABLED,
+    STATUS_FORBIDDEN,
+    STATUS_INVALID_REQUEST,
     STATUS_INVALID_RESPONSE,
     STATUS_NO_RESULTS,
     STATUS_PROVIDER_UNAVAILABLE,
@@ -40,6 +45,42 @@ logger = logging.getLogger(__name__)
 NEWSDATA_BASE_URL = "https://newsdata.io/api/1"
 NEWSDATA_LATEST_ENDPOINT = f"{NEWSDATA_BASE_URL}/latest"
 _DEFAULT_USER_AGENT = "NewsLensIndia/0.1 (Python 3.12; Academic Research)"
+
+#: Provider documentation states `size` 1..10 for the free plan.
+NEWSDATA_MAX_PAGE_SIZE = 10
+NEWSDATA_DEFAULT_PAGE_SIZE = 10
+
+
+def _safe_json(resp: Any) -> Any:
+    """Best-effort JSON read used only for error classification."""
+    try:
+        return resp.json()
+    except Exception:
+        return None
+
+
+def _looks_like_quota_exhaustion(body: Any) -> bool:
+    """True when the provider body says the account ran out of credits.
+
+    A 429 alone does not establish quota exhaustion; only the body can, and if
+    it does not, we report a plain rate limit.
+    """
+    text = str(body or "").lower()
+    return any(token in text for token in ("quota", "credit", "limit reached", "plan limit"))
+
+
+def _provider_error_message(body: Any) -> str:
+    """Extracts a short, sanitized provider message from an error body."""
+    if not isinstance(body, dict):
+        return ""
+    results = body.get("results")
+    if isinstance(results, dict):
+        message = results.get("message")
+        if message:
+            return f" Provider said: {str(message)[:160]}"
+    message = body.get("message")
+    return f" Provider said: {str(message)[:160]}" if message else ""
+
 
 # Three Canonical Discovery Profiles
 PROFILE_INDIA_PUBLISHERS = "india_publishers"
@@ -104,16 +145,17 @@ def build_newsdata_query(
     q: Optional[str] = None,
     q_in_title: Optional[str] = None,
     q_in_meta: Optional[str] = None,
-    max_length: int = 512,
+    max_length: int = 100,
 ) -> Dict[str, str]:
     """Validates and constructs mutually-exclusive search parameters for NewsData.io.
 
-    NewsData.io official documentation specifies:
+    Per the current provider schema (newsdata.io/documentation):
     - 'q', 'qInTitle', and 'qInMeta' cannot be used simultaneously.
-    - Parameter strings must not exceed 512 characters.
+    - 'q' has ``maxLength: 100``. (An older build allowed 512, which the API
+      rejects with a 422, so the validation was quietly useless.)
 
     Raises:
-        ValueError: if multiple search modes are provided or length exceeds limit.
+        ValueError: if multiple search modes are provided or a value is too long.
     """
     modes = {
         "q": (q or "").strip(),
@@ -157,8 +199,14 @@ class NewsDataClient:
         max_retries: int = 1,
         retry_delay_seconds: float = 1.5,
     ):
-        # Resolve credentials securely from argument or environment
-        self.api_key = (api_key or os.environ.get("NEWSDATA_API_KEY", "")).strip()
+        # Resolve credentials securely: explicit argument > os.environ > settings.NEWSDATA_API_KEY
+        if api_key is not None:
+            resolved_key = api_key
+        elif "NEWSDATA_API_KEY" in os.environ:
+            resolved_key = os.environ.get("NEWSDATA_API_KEY", "")
+        else:
+            resolved_key = getattr(settings, "NEWSDATA_API_KEY", None) or ""
+        self.api_key = str(resolved_key or "").strip()
         self.base_url = base_url.rstrip("/")
         self.endpoint_url = endpoint_url or f"{self.base_url}/latest"
         self.db = db
@@ -167,22 +215,36 @@ class NewsDataClient:
         self.daily_budget = (
             daily_budget
             if daily_budget is not None
-            else int(os.environ.get("NEWSDATA_DAILY_BUDGET", "50"))
+            else getattr(
+                settings,
+                "NEWSDATA_DAILY_BUDGET",
+                int(os.environ.get("NEWSDATA_DAILY_BUDGET", "50")),
+            )
         )
         self.rolling_15m_budget = (
             rolling_15m_budget
             if rolling_15m_budget is not None
-            else int(os.environ.get("NEWSDATA_15MIN_BUDGET", "10"))
+            else getattr(
+                settings,
+                "NEWSDATA_15MIN_BUDGET",
+                int(os.environ.get("NEWSDATA_15MIN_BUDGET", "10")),
+            )
         )
         self.min_interval_seconds = (
             min_interval_seconds
             if min_interval_seconds is not None
-            else float(os.environ.get("NEWSDATA_MIN_REFRESH_INTERVAL", "60.0"))
+            else getattr(
+                settings,
+                "NEWSDATA_MIN_REFRESH_INTERVAL",
+                float(os.environ.get("NEWSDATA_MIN_REFRESH_INTERVAL", "60.0")),
+            )
         )
         self.max_pages_per_run = (
             max_pages_per_run
             if max_pages_per_run is not None
-            else int(os.environ.get("NEWSDATA_MAX_PAGES", "2"))
+            else getattr(
+                settings, "NEWSDATA_MAX_PAGES", int(os.environ.get("NEWSDATA_MAX_PAGES", "2"))
+            )
         )
 
         self.request_timeout = request_timeout
@@ -306,6 +368,10 @@ class NewsDataClient:
             next_page_token: Optional[str] = None
             last_http_code: Optional[int] = None
             fatal_error_result: Optional[ProviderFetchResult] = None
+            pages_completed = 0
+            failed_pages = 0
+            partial_status: Optional[str] = None
+            partial_error: Optional[str] = None
 
             for page_idx in range(page_budget):
                 reservation_id: Optional[int] = None
@@ -382,21 +448,33 @@ class NewsDataClient:
                     )
 
                 if page_res.get("status") != STATUS_SUCCESS:
-                    # If first page failed, return fatal error result
+                    page_status = page_res.get("status", STATUS_PROVIDER_UNAVAILABLE)
+                    # If the first page failed, the whole profile failed: nothing
+                    # was retrieved, so nothing may be reported as retrieved.
                     if not collected_articles:
                         fatal_error_result = ProviderFetchResult(
                             source_id=source_id,
                             source_name=source_name,
                             source_type="newsdata",
-                            status=page_res.get("status", STATUS_PROVIDER_UNAVAILABLE),
+                            status=page_status,
                             articles=[],
                             items_count=0,
                             duration_ms=(time.perf_counter() - start_time) * 1000,
                             http_status=page_res.get("http_status"),
                             error_message=page_res.get("error_message"),
+                            requests_issued=pages_completed + 1,
+                            pages_completed=pages_completed,
+                            failed_pages=1,
                         )
                         break
-                    # Otherwise stop paging on subsequent page failure
+                    # A later page failed. Keep the pages we did retrieve, but
+                    # mark the result partial so it is never presented as a
+                    # complete synchronization.
+                    failed_pages += 1
+                    partial_status = page_status
+                    partial_error = page_res.get("error_message") or (
+                        f"Page {page_idx + 1} failed; {pages_completed} page(s) retrieved."
+                    )
                     break
 
                 last_http_code = page_res.get("http_status", 200)
@@ -410,6 +488,7 @@ class NewsDataClient:
                     query_used=params.get("q", ""),
                 )
                 collected_articles.extend(articles_on_page)
+                pages_completed += 1
 
                 # Pagination termination checks
                 if not token_returned or not str(token_returned).strip():
@@ -427,6 +506,29 @@ class NewsDataClient:
                 return fatal_error_result
 
             total_duration = (time.perf_counter() - start_time) * 1000
+
+            if collected_articles and failed_pages:
+                # Partial: some articles are real and must be persisted, but the
+                # profile is not fully synchronized.
+                return ProviderFetchResult(
+                    source_id=source_id,
+                    source_name=source_name,
+                    source_type="newsdata",
+                    status=partial_status or STATUS_PROVIDER_UNAVAILABLE,
+                    articles=collected_articles,
+                    items_count=len(collected_articles),
+                    duration_ms=total_duration,
+                    http_status=last_http_code or 200,
+                    error_message=(
+                        f"Partial fetch: {pages_completed} page(s) retrieved, "
+                        f"{failed_pages} failed. {partial_error or ''}".strip()
+                    ),
+                    requests_issued=pages_completed + failed_pages,
+                    pages_completed=pages_completed,
+                    failed_pages=failed_pages,
+                    partial=True,
+                )
+
             final_status = STATUS_SUCCESS if collected_articles else STATUS_NO_RESULTS
 
             return ProviderFetchResult(
@@ -438,6 +540,8 @@ class NewsDataClient:
                 items_count=len(collected_articles),
                 duration_ms=total_duration,
                 http_status=last_http_code or 200,
+                requests_issued=pages_completed,
+                pages_completed=pages_completed,
             )
 
     def fetch_articles(
@@ -480,11 +584,13 @@ class NewsDataClient:
             self._throttle()
             try:
                 self._last_request_time = time.time()
-                resp = requests.get(
+                resp = transport.get(
                     self.endpoint_url,
                     params=params,
                     headers=headers,
-                    timeout=self.request_timeout,
+                    timeout=transport.timeout_tuple(
+                        min(self.request_timeout, 10), self.request_timeout
+                    ),
                 )
                 break
             except requests.exceptions.Timeout as e:
@@ -508,7 +614,7 @@ class NewsDataClient:
             except Exception as e:
                 return {
                     "status": STATUS_PROVIDER_UNAVAILABLE,
-                    "error_message": f"Unexpected error: {e}",
+                    "error_message": f"Unexpected error: {type(e).__name__}",
                 }
 
         if resp is None:
@@ -518,18 +624,57 @@ class NewsDataClient:
             }
 
         code = resp.status_code
+        if not isinstance(code, int):
+            try:
+                code = int(code)
+            except (TypeError, ValueError):
+                code = 0
 
+        # 429 is either a burst limit or an exhausted account quota. The body
+        # distinguishes them; without it we must not claim quota exhaustion.
         if code == 429:
+            body = _safe_json(resp)
+            quota_hint = _looks_like_quota_exhaustion(body)
             return {
-                "status": STATUS_RATE_LIMITED,
+                "status": STATUS_QUOTA_EXCEEDED if quota_hint else STATUS_RATE_LIMITED,
                 "http_status": 429,
-                "error_message": "NewsData.io rate limit reached (HTTP 429). Please wait before retrying.",
+                "error_message": (
+                    "NewsData.io account quota exhausted (HTTP 429)."
+                    if quota_hint
+                    else "NewsData.io rate limit reached (HTTP 429). Please wait before retrying."
+                ),
             }
-        if code in (401, 403):
+
+        # 401 = the key is wrong or revoked; 403 = the key is valid but this
+        # plan/endpoint is not permitted. Different fixes, so different states.
+        if code == 401:
+            return {
+                "status": STATUS_AUTH_FAILED,
+                "http_status": code,
+                "error_message": "NewsData.io rejected the API key (HTTP 401). Check NEWSDATA_API_KEY.",
+            }
+        if code == 403:
+            return {
+                "status": STATUS_FORBIDDEN,
+                "http_status": code,
+                "error_message": (
+                    "NewsData.io refused access to this endpoint/plan (HTTP 403). "
+                    "The key is valid but lacks permission."
+                ),
+            }
+        if code in (400, 422):
+            body = _safe_json(resp)
+            detail = _provider_error_message(body)
+            return {
+                "status": STATUS_INVALID_REQUEST,
+                "http_status": code,
+                "error_message": f"NewsData.io rejected the request (HTTP {code}).{detail}",
+            }
+        if code >= 500:
             return {
                 "status": STATUS_PROVIDER_UNAVAILABLE,
                 "http_status": code,
-                "error_message": f"NewsData.io authentication failed (HTTP {code}). Check NEWSDATA_API_KEY.",
+                "error_message": f"NewsData.io server error (HTTP {code}).",
             }
         if code != 200:
             return {
@@ -539,8 +684,14 @@ class NewsDataClient:
             }
 
         try:
-            data = resp.json()
-        except Exception:
+            data = transport.read_bounded_json(resp)
+        except transport.ResponseTooLarge:
+            return {
+                "status": STATUS_INVALID_RESPONSE,
+                "http_status": code,
+                "error_message": "NewsData.io response exceeded the size limit.",
+            }
+        except ValueError:
             return {
                 "status": STATUS_INVALID_RESPONSE,
                 "http_status": code,
@@ -561,13 +712,19 @@ class NewsDataClient:
                 error_data.get("message") if isinstance(error_data, dict) else str(error_data)
             ) or "API returned error status."
             err_code = error_data.get("code") if isinstance(error_data, dict) else ""
-            status_cls = (
-                STATUS_RATE_LIMITED if "RateLimit" in str(err_code) else STATUS_PROVIDER_UNAVAILABLE
-            )
+            combined = f"{err_code} {err_msg}".lower()
+            if "ratelimit" in combined or "too many requests" in combined:
+                status_cls = STATUS_RATE_LIMITED
+            elif "quota" in combined or "credit" in combined or "limit reached" in combined:
+                status_cls = STATUS_QUOTA_EXCEEDED
+            elif "key" in combined or "unauthor" in combined or "apikey" in combined:
+                status_cls = STATUS_AUTH_FAILED
+            else:
+                status_cls = STATUS_PROVIDER_UNAVAILABLE
             return {
                 "status": status_cls,
                 "http_status": code,
-                "error_message": f"NewsData.io error: {err_msg}",
+                "error_message": f"NewsData.io error: {str(err_msg)[:180]}",
             }
 
         raw_results = data.get("results")
@@ -735,11 +892,11 @@ class NewsDataClient:
 
         try:
             start = time.perf_counter()
-            resp = requests.get(
+            resp = transport.get(
                 self.endpoint_url,
                 params=params,
                 headers=headers,
-                timeout=8,
+                timeout=transport.timeout_tuple(8, 8),
             )
             lat = (time.perf_counter() - start) * 1000
 
@@ -749,6 +906,7 @@ class NewsDataClient:
                     return {
                         "status": "SUCCESS",
                         "authenticated": True,
+                        "http_status": 200,
                         "latency_ms": round(lat, 1),
                         "total_results": data.get("totalResults", 0),
                         "endpoint": self.endpoint_url,

@@ -10,16 +10,24 @@ import type {
   MethodologyResponse,
   IngestionRefreshParams,
   IngestionRefreshResponse,
+  IngestionStatusResponse,
   ProblemDetails,
   ProblemFieldError,
 } from '../types/api';
 
+function resolveApiBaseUrl(raw?: string): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '/api/v1';
+  return trimmed.endsWith('/api/v1') ? trimmed : `${trimmed}/api/v1`;
+}
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '/api/v1',
+  baseURL: resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL),
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 20000,
+  // 45s timeout accommodates Render Free cold starts after 15-min inactivity spin-down.
+  timeout: 45000,
 });
 
 /**
@@ -106,8 +114,15 @@ export const newsApi = {
     page?: number;
     page_size?: number;
     discovery_profile?: string;
+    search_mode?: string;
+    highlight?: boolean;
   }) => {
     const res = await api.get<APIResponse<PaginatedResponse<Article>>>('/articles', { params });
+    return res.data.data;
+  },
+
+  getSearchHealth: async () => {
+    const res = await api.get<APIResponse<import('../types/api').SearchHealthResponse>>('/articles/search/health');
     return res.data.data;
   },
 
@@ -144,6 +159,20 @@ export const newsApi = {
     return res.data.data;
   },
 
+  getCoverageInvestigation: async (articleId?: string) => {
+    const res = await api.get<APIResponse<import('../types/api').CoverageInvestigationResponse>>('/coverage/investigation', {
+      params: articleId ? { article_id: articleId } : {},
+    });
+    return res.data.data;
+  },
+
+  getInvestigationDossier: async (articleId?: string) => {
+    const res = await api.get<APIResponse<import('../types/api').InvestigationDossier>>('/coverage/dossier', {
+      params: articleId ? { article_id: articleId } : {},
+    });
+    return res.data.data;
+  },
+
   // Ingestion
   triggerRefresh: async (params?: IngestionRefreshParams) => {
     const res = await api.post<APIResponse<IngestionRefreshResponse>>('/ingestion/refresh', params || {}, {
@@ -153,7 +182,7 @@ export const newsApi = {
   },
 
   getIngestionStatus: async () => {
-    const res = await api.get<APIResponse<any>>('/ingestion/status');
+    const res = await api.get<APIResponse<IngestionStatusResponse>>('/ingestion/status');
     return res.data.data;
   },
 
@@ -171,6 +200,15 @@ export const newsApi = {
 
   testProviderConnection: async (providerId: string) => {
     const res = await api.post<APIResponse<import('../types/api').ConnectionTestResult>>(`/integrations/${providerId}/test`);
+    return res.data.data;
+  },
+
+  diagnoseProvider: async (providerId: string, fullIngestionTest: boolean = false) => {
+    const res = await api.post<APIResponse<import('../types/api').ProviderDiagnosticReportResponse>>(
+      `/integrations/${providerId}/diagnose${fullIngestionTest ? '?full_ingestion_test=true' : ''}`,
+      {},
+      { timeout: 60000 }
+    );
     return res.data.data;
   },
 

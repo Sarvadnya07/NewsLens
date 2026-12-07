@@ -141,6 +141,34 @@
         "title": "APIResponse[CoverageGraphResponse]",
         "type": "object"
       },
+      "APIResponse_CoverageInvestigationResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CoverageInvestigationResponse"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "success": {
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[CoverageInvestigationResponse]",
+        "type": "object"
+      },
       "APIResponse_DashboardSummary_": {
         "properties": {
           "data": {
@@ -167,6 +195,36 @@
           "data"
         ],
         "title": "APIResponse[DashboardSummary]",
+        "type": "object"
+      },
+      "APIResponse_Dict_str__Any__": {
+        "properties": {
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "success": {
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[Dict[str, Any]]",
         "type": "object"
       },
       "APIResponse_EvidenceSearchResponse_": {
@@ -223,6 +281,34 @@
           "data"
         ],
         "title": "APIResponse[IngestionRefreshResponse]",
+        "type": "object"
+      },
+      "APIResponse_IngestionRunDetail_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/IngestionRunDetail"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "success": {
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[IngestionRunDetail]",
         "type": "object"
       },
       "APIResponse_IngestionStatusResponse_": {
@@ -307,6 +393,34 @@
           "data"
         ],
         "title": "APIResponse[IntegrationsOverview]",
+        "type": "object"
+      },
+      "APIResponse_InvestigationDossier_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/InvestigationDossier"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "success": {
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[InvestigationDossier]",
         "type": "object"
       },
       "APIResponse_List_CoverageCluster__": {
@@ -515,6 +629,38 @@
         "title": "APIResponse[dict]",
         "type": "object"
       },
+      "APIResponse_list_IngestionExecutionSummary__": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionExecutionSummary"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "success": {
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[list[IngestionExecutionSummary]]",
+        "type": "object"
+      },
       "AnalysisRequest": {
         "properties": {
           "text": {
@@ -636,6 +782,31 @@
             "default": "en",
             "title": "Language"
           },
+          "matching_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Fields"
+          },
+          "matching_snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Snippet"
+          },
           "published_at": {
             "title": "Published At",
             "type": "string"
@@ -655,6 +826,18 @@
             ],
             "default": "",
             "title": "Query"
+          },
+          "relevance_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0.0,
+            "title": "Relevance Score"
           },
           "source_type": {
             "title": "Source Type",
@@ -737,6 +920,31 @@
             "default": "en",
             "title": "Language"
           },
+          "matching_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Fields"
+          },
+          "matching_snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Snippet"
+          },
           "published_at": {
             "title": "Published At",
             "type": "string"
@@ -756,6 +964,18 @@
             ],
             "default": "",
             "title": "Query"
+          },
+          "relevance_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0.0,
+            "title": "Relevance Score"
           },
           "source_type": {
             "title": "Source Type",
@@ -828,6 +1048,22 @@
             "title": "Connected",
             "type": "boolean"
           },
+          "diagnostic_stages": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Granular 13-stage diagnostic details",
+            "title": "Diagnostic Stages"
+          },
           "error": {
             "anyOf": [
               {
@@ -839,6 +1075,18 @@
             ],
             "description": "Failure summary; null when connected",
             "title": "Error"
+          },
+          "failure_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Standardized failure category",
+            "title": "Failure Category"
           },
           "http_status": {
             "anyOf": [
@@ -985,6 +1233,96 @@
         "title": "CoverageGraphResponse",
         "type": "object"
       },
+      "CoverageInvestigationResponse": {
+        "properties": {
+          "distinct_publishers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Distinct Publishers",
+            "type": "array"
+          },
+          "distinct_publishers_count": {
+            "title": "Distinct Publishers Count",
+            "type": "integer"
+          },
+          "dossier_export": {
+            "additionalProperties": true,
+            "title": "Dossier Export",
+            "type": "object"
+          },
+          "fact_check_state": {
+            "title": "Fact Check State",
+            "type": "string"
+          },
+          "fact_checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Fact Checks",
+            "type": "array"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/CoverageGraphResponse"
+          },
+          "investigation_id": {
+            "title": "Investigation Id",
+            "type": "string"
+          },
+          "ml_screening": {
+            "additionalProperties": true,
+            "title": "Ml Screening",
+            "type": "object"
+          },
+          "primary_article": {
+            "$ref": "#/components/schemas/ArticleResponse"
+          },
+          "provenance": {
+            "additionalProperties": true,
+            "title": "Provenance",
+            "type": "object"
+          },
+          "related_coverage": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedArticleItem"
+            },
+            "title": "Related Coverage",
+            "type": "array"
+          },
+          "total_coverage_count": {
+            "title": "Total Coverage Count",
+            "type": "integer"
+          },
+          "wire_attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wire Attribution"
+          }
+        },
+        "required": [
+          "investigation_id",
+          "primary_article",
+          "related_coverage",
+          "distinct_publishers",
+          "distinct_publishers_count",
+          "total_coverage_count",
+          "provenance",
+          "fact_checks",
+          "fact_check_state",
+          "ml_screening",
+          "graph",
+          "dossier_export"
+        ],
+        "title": "CoverageInvestigationResponse",
+        "type": "object"
+      },
       "DashboardSummary": {
         "properties": {
           "active_sources_count": {
@@ -1115,6 +1453,17 @@
       },
       "EvidenceSearchResponse": {
         "properties": {
+          "advisory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Advisory"
+          },
           "matches": {
             "items": {
               "$ref": "#/components/schemas/FactCheckItem"
@@ -1125,6 +1474,18 @@
           "query": {
             "title": "Query",
             "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "EXACT_MATCH",
+            "title": "Status"
           },
           "total_matches": {
             "title": "Total Matches",
@@ -1160,6 +1521,29 @@
           "fact_checker": {
             "title": "Fact Checker",
             "type": "string"
+          },
+          "match_advisory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Advisory"
+          },
+          "match_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "related",
+            "title": "Match Type"
           },
           "review_date": {
             "title": "Review Date",
@@ -1310,6 +1694,108 @@
         "title": "InfluentialToken",
         "type": "object"
       },
+      "IngestionExecutionSummary": {
+        "description": "Terminal state of one execution, as persisted.",
+        "properties": {
+          "articles_duplicate": {
+            "default": 0,
+            "title": "Articles Duplicate",
+            "type": "integer"
+          },
+          "articles_inserted": {
+            "default": 0,
+            "title": "Articles Inserted",
+            "type": "integer"
+          },
+          "articles_invalid": {
+            "default": 0,
+            "title": "Articles Invalid",
+            "type": "integer"
+          },
+          "articles_received": {
+            "default": 0,
+            "title": "Articles Received",
+            "type": "integer"
+          },
+          "articles_updated": {
+            "default": 0,
+            "title": "Articles Updated",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "default": 0.0,
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "execution_id": {
+            "title": "Execution Id",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "providers_attempted": {
+            "default": 0,
+            "title": "Providers Attempted",
+            "type": "integer"
+          },
+          "providers_failed": {
+            "default": 0,
+            "title": "Providers Failed",
+            "type": "integer"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "execution_id",
+          "scope",
+          "trigger",
+          "status"
+        ],
+        "title": "IngestionExecutionSummary",
+        "type": "object"
+      },
       "IngestionRefreshRequest": {
         "properties": {
           "max_pages": {
@@ -1377,13 +1863,49 @@
             ],
             "title": "Discovery Profile"
           },
+          "duplicates_seen": {
+            "default": 0,
+            "title": "Duplicates Seen",
+            "type": "integer"
+          },
           "duration_ms": {
             "title": "Duration Ms",
             "type": "number"
           },
+          "execution_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Id"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
           "new_stored": {
             "title": "New Stored",
             "type": "integer"
+          },
+          "providers": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Providers",
+            "type": "array"
           },
           "quota_telemetry": {
             "anyOf": [
@@ -1396,6 +1918,17 @@
               }
             ],
             "title": "Quota Telemetry"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "success": {
             "title": "Success",
@@ -1411,6 +1944,11 @@
           "total_fetched": {
             "title": "Total Fetched",
             "type": "integer"
+          },
+          "updated_stored": {
+            "default": 0,
+            "title": "Updated Stored",
+            "type": "integer"
           }
         },
         "required": [
@@ -1423,6 +1961,84 @@
           "summary"
         ],
         "title": "IngestionRefreshResponse",
+        "type": "object"
+      },
+      "IngestionRunDetail": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "duration_ms": {
+            "default": 0.0,
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "execution_id": {
+            "title": "Execution Id",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "execution_id",
+          "scope",
+          "trigger",
+          "status"
+        ],
+        "title": "IngestionRunDetail",
         "type": "object"
       },
       "IngestionStatusResponse": {
@@ -1442,6 +2058,14 @@
             ],
             "title": "Last Sync Timestamp"
           },
+          "providers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ProviderHealth"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
           "quota": {
             "anyOf": [
               {
@@ -1453,6 +2077,22 @@
               }
             ],
             "title": "Quota"
+          },
+          "quotas": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ProviderQuotaState"
+            },
+            "title": "Quotas",
+            "type": "array"
+          },
+          "recent_executions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IngestionExecutionSummary"
+            },
+            "title": "Recent Executions",
+            "type": "array"
           },
           "source_statuses": {
             "items": {
@@ -1648,6 +2288,71 @@
           "providers"
         ],
         "title": "IntegrationsOverview",
+        "type": "object"
+      },
+      "InvestigationDossier": {
+        "properties": {
+          "data_quality": {
+            "additionalProperties": true,
+            "title": "Data Quality",
+            "type": "object"
+          },
+          "dossier": {
+            "additionalProperties": true,
+            "title": "Dossier",
+            "type": "object"
+          },
+          "fact_check_state": {
+            "title": "Fact Check State",
+            "type": "string"
+          },
+          "fact_checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Fact Checks",
+            "type": "array"
+          },
+          "investigation": {
+            "additionalProperties": true,
+            "title": "Investigation",
+            "type": "object"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "ml_screening": {
+            "additionalProperties": true,
+            "title": "Ml Screening",
+            "type": "object"
+          },
+          "provenance": {
+            "additionalProperties": true,
+            "title": "Provenance",
+            "type": "object"
+          },
+          "schema_version": {
+            "default": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dossier",
+          "investigation",
+          "provenance",
+          "fact_checks",
+          "fact_check_state",
+          "ml_screening",
+          "limitations",
+          "data_quality"
+        ],
+        "title": "InvestigationDossier",
         "type": "object"
       },
       "MLScreeningResult": {
@@ -2088,6 +2793,237 @@
         "title": "ProblemFieldError",
         "type": "object"
       },
+      "ProviderHealth": {
+        "description": "One provider's live operational state, derived from real executions.",
+        "properties": {
+          "circuit_state": {
+            "default": "closed",
+            "title": "Circuit State",
+            "type": "string"
+          },
+          "cooldown_remaining_seconds": {
+            "default": 0.0,
+            "title": "Cooldown Remaining Seconds",
+            "type": "number"
+          },
+          "credential_configured": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Configured"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "error_category": {
+            "default": "none",
+            "title": "Error Category",
+            "type": "string"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Http Status"
+          },
+          "last_inserted": {
+            "default": 0,
+            "title": "Last Inserted",
+            "type": "integer"
+          },
+          "last_items_fetched": {
+            "default": 0,
+            "title": "Last Items Fetched",
+            "type": "integer"
+          },
+          "last_latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Latency Ms"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "provider_id": {
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "provider_name": {
+            "title": "Provider Name",
+            "type": "string"
+          },
+          "source_type": {
+            "title": "Source Type",
+            "type": "string"
+          },
+          "status": {
+            "default": "not_attempted",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_id",
+          "provider_name",
+          "source_type",
+          "enabled"
+        ],
+        "title": "ProviderHealth",
+        "type": "object"
+      },
+      "ProviderQuotaState": {
+        "description": "Application safety budget vs. observed usage.\n\n``provider_reported_*`` fields stay ``None`` unless the provider itself told\nus a number; they are never inferred from our own counters.",
+        "properties": {
+          "application_daily_budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Daily Budget"
+          },
+          "application_rolling_15m_budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Rolling 15M Budget"
+          },
+          "budget_exhausted": {
+            "default": false,
+            "title": "Budget Exhausted",
+            "type": "boolean"
+          },
+          "last_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Outcome"
+          },
+          "last_request_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Request At"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "provider_id": {
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "provider_reported_quota_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Reported Quota Limit"
+          },
+          "provider_reported_quota_remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Reported Quota Remaining"
+          },
+          "usage_daily_requests": {
+            "default": 0,
+            "title": "Usage Daily Requests",
+            "type": "integer"
+          },
+          "usage_rolling_15m": {
+            "default": 0,
+            "title": "Usage Rolling 15M",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "provider_id"
+        ],
+        "title": "ProviderQuotaState",
+        "type": "object"
+      },
       "ProviderQuotaTelemetry": {
         "description": "NewsLens request-budget telemetry for one provider.\n\nThis is internal governance (how much of our own configured request budget\nhas been spent), not a provider-reported subscription quota. When a provider\nhas no managed budget, every measurement is null and ``quota_supported`` is\nfalse; values are never fabricated.",
         "properties": {
@@ -2253,6 +3189,22 @@
             "title": "Category",
             "type": "string"
           },
+          "circuit_state": {
+            "default": "closed",
+            "title": "Circuit State",
+            "type": "string"
+          },
+          "consecutive_failures": {
+            "default": 0,
+            "description": "Consecutive failed attempts recorded",
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "cooldown_remaining_seconds": {
+            "default": 0.0,
+            "title": "Cooldown Remaining Seconds",
+            "type": "number"
+          },
           "documentation_url": {
             "anyOf": [
               {
@@ -2278,6 +3230,11 @@
               }
             ],
             "title": "Env Key Name"
+          },
+          "error_category": {
+            "default": "none",
+            "title": "Error Category",
+            "type": "string"
           },
           "error_message": {
             "anyOf": [
@@ -2335,6 +3292,18 @@
             ],
             "title": "Last Attempt Status"
           },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Timestamp of the most recent failure",
+            "title": "Last Failure At"
+          },
           "last_http_status": {
             "anyOf": [
               {
@@ -2368,6 +3337,17 @@
             ],
             "title": "Last Refresh At"
           },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -2386,6 +3366,15 @@
                 "type": "null"
               }
             ]
+          },
+          "recent_history": {
+            "description": "Recent ingestion runs",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Recent History",
+            "type": "array"
           },
           "requires_api_key": {
             "title": "Requires Api Key",
@@ -2770,11 +3759,11 @@
     },
     "/api/v1/articles": {
       "get": {
-        "description": "Fetches paginated articles matching filters from real SQLite persistence.",
+        "description": "Fetches paginated articles matching filters from real SQLite persistence.\n\nSupports SQLite FTS5 BM25 search with highlighted snippets and relevance ranking.",
         "operationId": "list_articles_api_v1_articles_get",
         "parameters": [
           {
-            "description": "Search term for headline",
+            "description": "Search term for headline or full text",
             "in": "query",
             "name": "query",
             "required": false,
@@ -2787,7 +3776,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Search term for headline",
+              "description": "Search term for headline or full text",
               "title": "Query"
             }
           },
@@ -2833,7 +3822,7 @@
             "required": false,
             "schema": {
               "default": "Recency",
-              "pattern": "^(Recency|Oldest|Chronological)$",
+              "pattern": "^(Recency|Oldest|Chronological|Relevance)$",
               "title": "Sort Order",
               "type": "string"
             }
@@ -2862,6 +3851,31 @@
               "minimum": 1,
               "title": "Page Size",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Search mode: fts (default) or like",
+            "in": "query",
+            "name": "search_mode",
+            "required": false,
+            "schema": {
+              "default": "fts",
+              "description": "Search mode: fts (default) or like",
+              "pattern": "^(fts|like)$",
+              "title": "Search Mode",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Enable snippet highlighting for matching terms",
+            "in": "query",
+            "name": "highlight",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Enable snippet highlighting for matching terms",
+              "title": "Highlight",
+              "type": "boolean"
             }
           }
         ],
@@ -3108,6 +4122,128 @@
           }
         },
         "summary": "Submit Manual Article",
+        "tags": [
+          "Articles"
+        ]
+      }
+    },
+    "/api/v1/articles/search/health": {
+      "get": {
+        "description": "Returns SQLite FTS5 search index health, coverage counts, and integrity status.",
+        "operationId": "get_search_health_api_v1_articles_search_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_Dict_str__Any__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          }
+        },
+        "summary": "Get Search Health",
         "tags": [
           "Articles"
         ]
@@ -3382,6 +4518,148 @@
         ]
       }
     },
+    "/api/v1/coverage/dossier": {
+      "get": {
+        "description": "Exports a validated, standalone OSINT investigation dossier document.",
+        "operationId": "get_investigation_dossier_api_v1_coverage_dossier_get",
+        "parameters": [
+          {
+            "description": "Canonical article ID to export as dossier",
+            "in": "query",
+            "name": "article_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Canonical article ID to export as dossier",
+              "title": "Article Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_InvestigationDossier_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          }
+        },
+        "summary": "Get Investigation Dossier",
+        "tags": [
+          "Coverage"
+        ]
+      }
+    },
     "/api/v1/coverage/graph": {
       "get": {
         "description": "Produces Cytoscape-compatible node and edge topology from real clustering data.",
@@ -3518,6 +4796,148 @@
         ]
       }
     },
+    "/api/v1/coverage/investigation": {
+      "get": {
+        "description": "Compiles a complete OSINT investigation dossier for a specific article or case study.",
+        "operationId": "get_coverage_investigation_api_v1_coverage_investigation_get",
+        "parameters": [
+          {
+            "description": "Canonical article ID to investigate",
+            "in": "query",
+            "name": "article_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Canonical article ID to investigate",
+              "title": "Article Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_CoverageInvestigationResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          }
+        },
+        "summary": "Get Coverage Investigation",
+        "tags": [
+          "Coverage"
+        ]
+      }
+    },
     "/api/v1/dashboard/summary": {
       "get": {
         "description": "Computes real operational metrics using database-level SQL aggregations.",
@@ -3642,7 +5062,7 @@
     },
     "/api/v1/evidence/search": {
       "post": {
-        "description": "Retrieves archived fact-check claims using BM25Plus ranking algorithm.",
+        "description": "Retrieves archived fact-check claims using unified FTS5 and BM25Plus ranking.",
         "operationId": "search_evidence_api_v1_evidence_search_post",
         "requestBody": {
           "content": {
@@ -4152,6 +5572,289 @@
         ]
       }
     },
+    "/api/v1/ingestion/runs": {
+      "get": {
+        "description": "Returns persisted ingestion executions, newest first.",
+        "operationId": "list_ingestion_runs_api_v1_ingestion_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_list_IngestionExecutionSummary__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          }
+        },
+        "summary": "List Ingestion Runs",
+        "tags": [
+          "Ingestion"
+        ]
+      }
+    },
+    "/api/v1/ingestion/runs/{execution_id}": {
+      "get": {
+        "description": "Returns one execution with its per-provider detail.",
+        "operationId": "get_ingestion_run_api_v1_ingestion_runs__execution_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "title": "Execution Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_IngestionRunDetail_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          }
+        },
+        "summary": "Get Ingestion Run",
+        "tags": [
+          "Ingestion"
+        ]
+      }
+    },
     "/api/v1/ingestion/status": {
       "get": {
         "description": "Returns current synchronization status, timestamps, and active feeds.",
@@ -4646,6 +6349,139 @@
           }
         },
         "summary": "Get Single Provider",
+        "tags": [
+          "Integrations"
+        ]
+      }
+    },
+    "/api/v1/integrations/{provider_id}/diagnose": {
+      "post": {
+        "description": "Executes the full 13-stage diagnostic pipeline for the provider.\n\nAccepts an optional query parameter `full_ingestion_test=true` to execute\narticle extraction, normalization, and persistence verification stages.",
+        "operationId": "diagnose_provider_api_v1_integrations__provider_id__diagnose_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "RFC 9457 Problem Details"
+          }
+        },
+        "summary": "Diagnose Provider",
         "tags": [
           "Integrations"
         ]

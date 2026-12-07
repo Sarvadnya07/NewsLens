@@ -1,0 +1,44 @@
+# NewsLens Root .dockerignore
+.git
+.github
+.gitignore
+.venv
+venv
+ENV
+env
+__pycache__
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache
+.ruff_cache
+.coverage
+.coverage.*
+.hypothesis
+nosetests.xml
+coverage.xml
+
+# Local database instances & backups
+data/*.db
+data/*.db-shm
+data/*.db-wal
+data/*.db.bak
+data/backups/
+*.sqlite
+*.sqlite3
+
+# Test directories & scratch
+tests/
+frontend/test-results/
+frontend/playwright-report/
+.freebuff/
+.idea/
+.vscode/
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Models backup
+models/backup/
