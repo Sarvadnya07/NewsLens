@@ -20,7 +20,12 @@ from fastapi.testclient import TestClient
 from backend.api.dependencies import get_news_service
 from backend.api.errors import ERROR_TAXONOMY, problem_type_for
 from backend.config import settings
-from backend.main import app, refresh_coordinator, ingestion_enforcement_enabled, validate_security_configuration
+from backend.main import (
+    app,
+    ingestion_enforcement_enabled,
+    refresh_coordinator,
+    validate_security_configuration,
+)
 from src.models import NormalizedArticle
 from src.storage.database import DatabaseManager
 
