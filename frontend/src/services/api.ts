@@ -29,16 +29,24 @@ const api = axios.create({
  * is never retained or attached to regular API requests.
  */
 let adminSessionToken: string | null = null;
+let adminSessionExpiresAt = 0;
 
-export function setAdminSessionToken(value: string): void {
+export function setAdminSessionToken(value: string, expiresInSeconds = 900): void {
   adminSessionToken = value.trim() || null;
+  adminSessionExpiresAt = adminSessionToken
+    ? Date.now() + Math.max(expiresInSeconds, 1) * 1000
+    : 0;
 }
 
 export function clearAdminSessionToken(): void {
   adminSessionToken = null;
+  adminSessionExpiresAt = 0;
 }
 
 export function hasAdminSessionToken(): boolean {
+  if (adminSessionToken && Date.now() >= adminSessionExpiresAt) {
+    clearAdminSessionToken();
+  }
   return adminSessionToken !== null;
 }
 
@@ -51,8 +59,8 @@ api.interceptors.request.use((config) => {
       /^integrations\/[^/]+\/(?:test|refresh)$/.test(path));
   const isSessionRevocation = method === 'delete' && path === 'admin/session';
 
-  if ((isPrivilegedAction || isSessionRevocation) && adminSessionToken) {
-    config.headers.set('X-Admin-Session', adminSessionToken);
+  if ((isPrivilegedAction || isSessionRevocation) && hasAdminSessionToken()) {
+    config.headers.set('X-Admin-Session', adminSessionToken!);
   }
 
   return config;
@@ -113,6 +121,14 @@ export function getRequestId(error: unknown): string | null {
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
+    const errorPath = (error.config?.url ?? '').split('?')[0].replace(/^\\/+/, '');
+    if (
+      error.response?.status === 401 &&
+      (errorPath === 'ingestion/refresh' ||
+        /^integrations\\/[^/]+\\/(?:test|refresh)$/.test(errorPath))
+    ) {
+      clearAdminSessionToken();
+    }
     const problem = parseProblem(error?.response?.data);
     if (problem) {
       (error as AxiosError & { problem?: ProblemDetails }).problem = problem;
