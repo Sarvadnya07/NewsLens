@@ -24,6 +24,38 @@ const api = axios.create({
 });
 
 /**
+ * Administrative credential held only in this page session's JavaScript memory.
+ * It is never persisted and is attached only to privileged mutation requests.
+ */
+let sessionAdminKey: string | null = null;
+
+export function setSessionAdminKey(value: string): void {
+  sessionAdminKey = value.trim() || null;
+}
+
+export function clearSessionAdminKey(): void {
+  sessionAdminKey = null;
+}
+
+export function hasSessionAdminKey(): boolean {
+  return sessionAdminKey !== null;
+}
+
+api.interceptors.request.use((config) => {
+  const path = (config.url ?? '').split('?')[0].replace(/^\\/+/, '');
+  const isPrivilegedPost =
+    config.method?.toLowerCase() === 'post' &&
+    (path === 'ingestion/refresh' ||
+      /^integrations\\/[^/]+\\/(?:test|refresh)$/.test(path));
+
+  if (isPrivilegedPost && sessionAdminKey) {
+    config.headers.set('X-Admin-Key', sessionAdminKey);
+  }
+
+  return config;
+});
+
+/**
  * The API answers every failure with RFC 9457 Problem Details
  * (`application/problem+json`). Parsing lives here so components never
  * interpret error payloads themselves.
