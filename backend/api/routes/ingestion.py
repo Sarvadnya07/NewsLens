@@ -93,9 +93,9 @@ def trigger_refresh(
 ):
     """Executes live synchronization from verified Indian news feeds.
 
-    Triggers upstream provider requests. Production always requires the
-    administrative key; development can opt in with
-    ``REQUIRE_ADMIN_AUTH_FOR_INGESTION``. Enforced requests are rate limited.
+    Triggers upstream provider requests, so it is gated by the administrative
+    policy whenever ``REQUIRE_ADMIN_AUTH_FOR_INGESTION`` is enabled and rate
+    limited once enforcement is on. See ``docs/API.md``.
     """
     from backend.main import enforce_rate_limit, ingestion_enforcement_enabled
 
