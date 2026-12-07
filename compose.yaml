@@ -15,6 +15,7 @@ services:
       - "8000"
     volumes:
       - newslens_data:/var/lib/newslens
+      - newslens_backups:/backups
     init: true
     restart: unless-stopped
     read_only: true
@@ -76,5 +77,6 @@ services:
 
 volumes:
   newslens_data:
+  newslens_backups:
   caddy_data:
   caddy_config:
