@@ -4,8 +4,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Request
 
-from backend.api.schemas.admin import AdminSessionResponse
-from backend.api.schemas.common import APIResponse
+from backend.schemas.admin import AdminSessionResponse
+from backend.schemas.common import APIResponse
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
 
