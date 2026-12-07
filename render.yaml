@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     region: singapore
-    branch: release/newslens-2.0-remediation
+    branch: main
     buildCommand: pip install --upgrade pip && pip install -r requirements.txt
     startCommand: python scripts/prepare_demo_db.py && uvicorn backend.main:app --host 0.0.0.0 --port $PORT --timeout-graceful-shutdown 15
     healthCheckPath: /api/v1/health
