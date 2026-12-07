@@ -238,7 +238,7 @@ NewsLens-India/
 
 - **OS:** Windows 11 / Windows 10 (PowerShell recommended), Linux, or macOS.
 - **Python:** Version `3.12.x` (64-bit).
-- **Node.js & pnpm:** Node `20.x` LTS or `22.x` LTS; `pnpm` 9.x+.
+- **Node.js & pnpm:** Node.js `24.x` LTS; `pnpm` 9.x+.
 - **Git:** Git 2.40+.
 
 ### PowerShell Virtual Environment Setup
