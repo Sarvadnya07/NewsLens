@@ -4018,7 +4018,7 @@
     },
     "/api/v1/ingestion/refresh": {
       "post": {
-        "description": "Executes live synchronization from verified Indian news feeds.\n\nTriggers upstream provider requests. Production always requires the\nadministrative key; development can opt in with\n``REQUIRE_ADMIN_AUTH_FOR_INGESTION``. Enforced requests are rate limited.",
+        "description": "Executes live synchronization from verified Indian news feeds.\n\nTriggers upstream provider requests, so it is gated by the administrative\npolicy whenever ``REQUIRE_ADMIN_AUTH_FOR_INGESTION`` is enabled and rate\nlimited once enforcement is on. See ``docs/API.md``.",
         "operationId": "trigger_refresh_api_v1_ingestion_refresh_post",
         "requestBody": {
           "content": {
