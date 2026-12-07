@@ -149,7 +149,10 @@ export const newsApi = {
   },
 
   revokeAdminSession: async () => {
-    const res = await api.delete<APIResponse<{ revoked: boolean }>>('/admin/session');
+    const token = hasAdminSessionToken() ? adminSessionToken : null;
+    const res = await api.delete<APIResponse<{ revoked: boolean }>>('/admin/session', {
+      headers: token ? { 'X-Admin-Session': token } : {},
+    });
     return res.data.data;
   },
 
