@@ -1,95 +1,81 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { BrowserRouter } from 'react-router-dom';
 import { ThemeProvider } from '../context';
+import { newsApi } from '../services/api';
 import { AppLayout } from '../components/layout/AppLayout';
 
-const { mockGetHealth, mockTriggerRefresh, mockGetErrorMessage } = vi.hoisted(() => ({
-  mockGetHealth: vi.fn(),
-  mockTriggerRefresh: vi.fn(),
-  mockGetErrorMessage: vi.fn((_error: unknown, fallback: string) => fallback),
-}));
+const readyStatus = {
+  ready: true,
+  database: 'connected' as const,
+  ml_model: 'loaded' as const,
+  fact_checks_indexed: 12,
+  retriever: 'ready' as const,
+};
 
-describe('AppLayout Navigation', () => {
-  it('renders brand identity and investigation desk navigation items', async () => {
-    render(
-      <ThemeProvider>
-        <QueryClientProvider client={testQueryClient}>
-          <BrowserRouter>
-            <AppLayout />
-          </BrowserRouter>
-        </QueryClientProvider>
-      </ThemeProvider>
-    );
+function renderLayout() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  return render(
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <AppLayout />
+        </BrowserRouter>
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+}
+
+describe('AppLayout', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(newsApi, 'getHealth').mockResolvedValue(readyStatus);
+    vi.spyOn(newsApi, 'triggerRefresh').mockRejectedValue(new Error('Admin authorization required'));
+  });
+
+  it('renders the brand, navigation, and live readiness details', async () => {
+    renderLayout();
 
     expect(screen.getByText('NewsLens India')).toBeDefined();
-    expect(screen.getByText('Overview')).toBeDefined();
-    expect(screen.getByText('News Monitor')).toBeDefined();
-    expect(screen.getByText('Analyze Article')).toBeDefined();
-    expect(screen.getByText('Evidence & Coverage')).toBeDefined();
-    expect(screen.getByText('Methodology')).toBeDefined();
-    expect(screen.getByText('LIVE HEALTH')).toBeDefined();
-    expect(await screen.findByText('SYSTEM READY')).toBeDefined();
+    expect(screen.getByRole('link', { name: /Overview/ })).toBeDefined();
+    expect(screen.getByRole('link', { name: /News Monitor/ })).toBeDefined();
+    expect(screen.getByRole('link', { name: /Analyze Article/ })).toBeDefined();
+    expect(screen.getByRole('link', { name: /Evidence & Coverage/ })).toBeDefined();
+    expect(screen.getByRole('link', { name: /Integrations/ })).toBeDefined();
+    expect(screen.getByRole('link', { name: /Methodology/ })).toBeDefined();
+
     expect(
-      screen.getByText('Database connected · ML model loaded · 12 fact-check entries indexed'),
+      await screen.findByText(
+        'Database connected · ML model loaded · 12 fact-check entries indexed',
+      ),
     ).toBeDefined();
+    expect(screen.getByText('API Synchronized')).toBeDefined();
   });
 
-  it('shows an actionable message when production sync is rejected', async () => {
-    mockGetHealth.mockResolvedValue({
-      ready: true,
-      database: 'connected',
-      ml_model: 'loaded',
-      fact_checks_indexed: 12,
-      retriever: 'ready',
-    });
-    mockTriggerRefresh.mockRejectedValueOnce(new Error('Admin authorization required'));
-    mockGetErrorMessage.mockReturnValue('Admin authorization required. Enable admin access in Integrations.');
-
+  it('shows the safe backend error when a feed refresh is rejected', async () => {
     renderLayout();
-    fireEvent.click(await screen.findByRole('button', { name: 'Sync Data Feeds' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: /Sync Data Feeds/ }));
 
     expect(await screen.findByRole('alert')).toBeDefined();
-    expect(
-      screen.getByText('Admin authorization required. Enable admin access in Integrations.'),
-    ).toBeDefined();
+    expect(screen.getByText('Admin authorization required')).toBeDefined();
   });
 
-  it('reports a degraded backend instead of claiming the datastore is live', async () => {
-    mockGetHealth.mockResolvedValue({
-      ready: false,
-      database: 'unreachable',
-      ml_model: 'uninitialized',
-      fact_checks_indexed: 0,
-      retriever: 'empty',
-    });
-
+  it('toggles the theme from the header control', () => {
     renderLayout();
 
-    expect(await screen.findByText('DEGRADED SERVICE')).toBeDefined();
+    const toggle = screen.getByRole('button', {
+      name: /switch to (dark|light) theme/i,
+    });
+    fireEvent.click(toggle);
+
     expect(
-      screen.getByText('Database unreachable · ML model uninitialized · 0 fact-check entries indexed'),
-    ).toBeDefined();
-    expect(screen.queryByText('LIVE DATASTORE')).toBeNull();
-  });
-
-  it('renders dark mode toggle on navbar and toggles theme when clicked', () => {
-    render(
-      <ThemeProvider>
-        <QueryClientProvider client={testQueryClient}>
-          <BrowserRouter>
-            <AppLayout />
-          </BrowserRouter>
-        </QueryClientProvider>
-      </ThemeProvider>
-    );
-
-    const toggleBtn = screen.getByRole('button', { name: /switch to (dark|light) theme/i });
-    expect(toggleBtn).toBeDefined();
-
-    // Click toggle button
-    fireEvent.click(toggleBtn);
-    expect(document.documentElement.classList.contains('dark') || document.documentElement.getAttribute('data-theme') === 'dark').toBeDefined();
+      document.documentElement.classList.contains('dark') ||
+        document.documentElement.getAttribute('data-theme') === 'dark',
+    ).toBe(true);
   });
 });

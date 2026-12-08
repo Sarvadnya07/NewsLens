@@ -15,9 +15,11 @@ const createTestQueryClient = () =>
 describe('AnalyzeArticlePage', () => {
   beforeEach(() => {
     vi.spyOn(newsApi, 'getHealth').mockResolvedValue({
-      status: 'healthy',
-      database: 'ok',
-      models: 'loaded',
+      ready: true,
+      database: 'connected',
+      ml_model: 'loaded',
+      fact_checks_indexed: 8,
+      retriever: 'ready',
     });
   });
   it('renders input workbench and allows sample claim loading', async () => {

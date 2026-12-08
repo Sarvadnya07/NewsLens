@@ -22,7 +22,13 @@ import {
   Flame,
   CheckCheck,
 } from 'lucide-react';
-import { newsApi } from '../services/api';
+import {
+  clearAdminSessionToken,
+  getErrorMessage,
+  hasAdminSessionToken,
+  newsApi,
+  setAdminSessionToken,
+} from '../services/api';
 import type { ProviderStatusItem, DiagnosticStageItem } from '../types/api';
 import { PageHeader } from '../components/ui/PageHeader';
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton';
@@ -47,8 +53,8 @@ export const IntegrationsPage: React.FC = () => {
   const [expandedDiagnostics, setExpandedDiagnostics] = useState<Record<string, boolean>>({});
   const [activeRefreshProvider, setActiveRefreshProvider] = useState<string | null>(null);
   const [adminKeyInput, setAdminKeyInput] = useState('');
-  const [adminSessionActive] = useState(() => hasAdminSessionToken());
-  const [adminFeedback] = useState(() =>
+  const [adminSessionActive, setAdminSessionActive] = useState(() => hasAdminSessionToken());
+  const [adminFeedback, setAdminFeedback] = useState(() =>
     hasAdminSessionToken()
       ? 'A short-lived admin session is active in this tab.'
       : 'Admin controls are locked. Enter the server ADMIN_API_KEY to enable protected actions.',
@@ -141,6 +147,45 @@ export const IntegrationsPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['articles'] });
     },
   });
+
+  const handleUnlockAdminActions = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const adminKey = adminKeyInput.trim();
+    if (!adminKey) return;
+
+    setActionError(null);
+    try {
+      const session = await newsApi.createAdminSession(adminKey);
+      setAdminSessionToken(session.access_token, session.expires_in_seconds);
+      setAdminSessionActive(hasAdminSessionToken());
+      setAdminFeedback('A short-lived admin session is active in this tab.');
+      setAdminKeyInput('');
+    } catch (error: unknown) {
+      setActionError(getErrorMessage(error, 'Unable to enable admin actions.'));
+    }
+  };
+
+  const handleLockAdminActions = async () => {
+    setActionError(null);
+    let revoked = false;
+    try {
+      await newsApi.revokeAdminSession();
+      revoked = true;
+    } catch (error: unknown) {
+      setActionError(getErrorMessage(error, 'Unable to confirm server-side session revocation.'));
+    } finally {
+      // Clear the browser-held token even if the revocation request fails.
+      // In that case the server-side token remains time-limited by its TTL.
+      clearAdminSessionToken();
+      setAdminSessionActive(false);
+      setAdminKeyInput('');
+      setAdminFeedback(
+        revoked
+          ? 'Admin session revoked. Admin actions are locked.'
+          : 'Admin token cleared locally. Server-side revocation could not be confirmed; the token will expire automatically.',
+      );
+    }
+  };
 
   const handleCopyEnvTemplate = () => {
     const template = `# NewsLens India server configuration
