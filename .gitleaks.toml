@@ -1,0 +1,22 @@
+title = "NewsLens Gitleaks configuration"
+
+[extend]
+useDefault = true
+
+# These exact values were synthetic local-development/test fixtures in one
+# historical commit, not live credentials. The current files have been cleaned.
+# Keep the exception constrained to that commit, those two files, and these
+# exact placeholder strings. All other Gitleaks rules remain enabled.
+[allowlist]
+description = "Exact synthetic placeholders from historical commit 2ca72513"
+condition = "AND"
+commits = ["2ca72513ae7fe2940813bd0ab978a2e940ab6a8b"]
+paths = [
+  '''^docs/INGESTION_OPERATIONS_RUNBOOK\.md$''',
+  '''^tests/test_security_hardening\.py$'''
+]
+regexes = [
+  '''^dev-admin-secret$''',
+  '''^secret-production-admin-key-12345$''',
+  '''^prod-key-12345678$'''
+]
