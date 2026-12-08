@@ -70,10 +70,12 @@ jobs:
       - name: Documentation route parity
         run: python scripts/check_doc_routes.py
 
-      # Model binaries are intentionally git-ignored. Rebuild them from the
-      # tracked LIAR partitions so clean checkouts exercise the real inference path.
-      - name: Bootstrap deterministic ML artifacts
-        run: python -m src.ml.train
+      # The deployment model artifacts are committed with a SHA-256 manifest.
+      # CI must validate these exact shipped artifacts, not overwrite them by
+      # retraining with unpinned dependency versions.
+      - name: Verify committed ML artifacts
+        run: |
+          python -c "from src.ml.predict import FakeNewsScreeningModel; model = FakeNewsScreeningModel(); assert model.is_ready and model.integrity_verified and model.load_status_reason == 'loaded', f'Model integrity validation failed: {model.load_status_reason}'; print(f'Verified {model.model_version} model artifacts against models/manifest.json')"
 
       - name: Run Pytest suite
         run: pytest tests/ -q
@@ -158,7 +160,7 @@ jobs:
           load: true
 
       - name: Run Trivy Vulnerability Scanner (Backend Image)
-        uses: aquasecurity/trivy-action@0.29.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           image-ref: 'newslens-backend:ci'
           format: 'table'
@@ -168,7 +170,7 @@ jobs:
           severity: 'CRITICAL,HIGH'
 
       - name: Run Trivy Vulnerability Scanner (Frontend Web Image)
-        uses: aquasecurity/trivy-action@0.29.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           image-ref: 'newslens-web:ci'
           format: 'table'
@@ -184,7 +186,26 @@ jobs:
 
       - name: Launch Services with Docker Compose
         run: |
+          # Use production security defaults with a one-run, non-persistent key.
+          # This runner is isolated; never reuse or print this credential.
+          export APP_ENV=production
+          export APP_DEBUG=false
+          export REQUIRE_ADMIN_AUTH_FOR_INGESTION=true
+          export ADMIN_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          set +e
           docker compose up -d
+          compose_status=$?
+          docker compose ps --all
+          if [ "$compose_status" -ne 0 ]; then
+            echo "::group::API container logs"
+            docker compose logs --no-color --tail=200 api
+            echo "::endgroup::"
+            echo "::group::API container health state"
+            docker inspect newslens-api --format '{{json .State}}' || true
+            docker inspect newslens-api --format '{{json .State.Health}}' || true
+            echo "::endgroup::"
+            exit "$compose_status"
+          fi
           sleep 10
           docker compose ps
 
