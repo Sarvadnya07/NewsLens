@@ -70,10 +70,12 @@ jobs:
       - name: Documentation route parity
         run: python scripts/check_doc_routes.py
 
-      # Model binaries are intentionally git-ignored. Rebuild them from the
-      # tracked LIAR partitions so clean checkouts exercise the real inference path.
-      - name: Bootstrap deterministic ML artifacts
-        run: python -m src.ml.train
+      # The deployment model artifacts are committed with a SHA-256 manifest.
+      # CI must validate these exact shipped artifacts, not overwrite them by
+      # retraining with unpinned dependency versions.
+      - name: Verify committed ML artifacts
+        run: |
+          python -c "from src.ml.predict import FakeNewsScreeningModel; model = FakeNewsScreeningModel(); assert model.is_ready and model.integrity_verified and model.load_status_reason == 'loaded', f'Model integrity validation failed: {model.load_status_reason}'; print(f'Verified {model.model_version} model artifacts against models/manifest.json')"
 
       - name: Run Pytest suite
         run: pytest tests/ -q
