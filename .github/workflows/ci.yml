@@ -204,9 +204,6 @@ jobs:
             docker inspect newslens-api --format '{{json .State}}' || true
             docker inspect newslens-api --format '{{json .State.Health}}' || true
             echo "::endgroup::"
-            echo "::group::Compose service diagnostics"
-            docker compose config
-            echo "::endgroup::"
             exit "$compose_status"
           fi
           sleep 10
