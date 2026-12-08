@@ -157,7 +157,7 @@ export const IntegrationsPage: React.FC = () => {
       const session = await newsApi.createAdminSession(adminKey);
       setAdminSessionToken(session.access_token, session.expires_in_seconds);
       setAdminSessionActive(true);
-      setAdminFeedback('A short-lived admin session is active in this tab.');
+      setAdminFeedback('Temporary admin session active for 15 minutes.');
       setAdminKeyInput('');
       setActionError(null);
     } catch (error: unknown) {
@@ -168,7 +168,7 @@ export const IntegrationsPage: React.FC = () => {
 
   const handleLockAdminActions = async () => {
     try {
-      if (hasAdminSessionToken()) {
+      if (adminSessionActive) {
         await newsApi.revokeAdminSession();
       }
     } catch (error: unknown) {
@@ -176,7 +176,7 @@ export const IntegrationsPage: React.FC = () => {
     } finally {
       clearAdminSessionToken();
       setAdminSessionActive(false);
-      setAdminFeedback('Administrative actions are locked for this tab.');
+      setAdminFeedback('Temporary admin session revoked and cleared from this tab.');
     }
   };
 
