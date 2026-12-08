@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AxiosHeaders, type AxiosAdapter, type AxiosRequestConfig } from 'axios';
+import { type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios';
 import api, {
   clearAdminSessionToken,
   newsApi,
   setAdminSessionToken,
 } from '../services/api';
 
-const getHeader = (request: AxiosRequestConfig, name: string) =>
-  AxiosHeaders.from(request.headers as AxiosHeaders | undefined).get(name);
+const getHeader = (request: InternalAxiosRequestConfig, name: string) =>
+  request.headers.get(name);
 
 describe('admin session transport', () => {
   const requests: InternalAxiosRequestConfig[] = [];
