@@ -185,6 +185,7 @@ jobs:
           python-version: '3.12'
 
       - name: Launch Services with Docker Compose
+        shell: bash
         run: |
           # Use production security defaults with a one-run, non-persistent key.
           # This runner is isolated; never reuse or print this credential.
