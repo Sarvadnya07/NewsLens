@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AxiosAdapter, AxiosRequestConfig } from 'axios';
+import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
 import api, {
   clearAdminSessionToken,
   newsApi,
@@ -7,7 +7,7 @@ import api, {
 } from '../services/api';
 
 describe('admin session transport', () => {
-  const requests: AxiosRequestConfig[] = [];
+  const requests: InternalAxiosRequestConfig[] = [];
   let originalAdapter: AxiosAdapter | undefined;
 
   beforeEach(() => {
