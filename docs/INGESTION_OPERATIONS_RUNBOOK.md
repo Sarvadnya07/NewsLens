@@ -21,11 +21,11 @@ Access `GET /api/v1/integrations` or visit the **API Integration Manager** in th
 
 ### Incident 1: GDELT Reporting "Rate Limited (429)"
 - **Symptom**: GDELT status badge displays orange `Rate Limited` with active cooldown timer.
-- **Cause**: More than one request arrived within 5.0 seconds, tripping GDELT's server rate limiter and engaging NewsLens's local circuit breaker.
+- **Cause**: Upstream GDELT edge enforced a 429 (or plain-text rate-limit response) due to tight pacing or shared egress IP traffic on cloud hosting (e.g., Render Free).
 - **Action**:
-  1. Do not spam requests. Wait for the cooldown timer on the card to expire (default 30 seconds).
-  2. Verify that `GDELT_MIN_INTERVAL_SECONDS=6.0` is active in `.env`.
-  3. If persistent, check if another process or instance is querying GDELT from the same public IP address.
+  1. Do not spam requests or diagnostics. Wait for the progressive cooldown timer (`60s` initial, doubling up to `1800s` with jitter) to expire before retrying.
+  2. Verify that `GDELT_MIN_INTERVAL_SECONDS=15.0` is active in `.env` / server environment.
+  3. If persistent on shared-IP hosting, allow the 30-minute backoff window to clear shared-IP pressure; note that SQLite `RateGate` coordinates only processes sharing the same SQLite database file.
 
 ### Incident 2: GDELT Reporting "Request Timeout"
 - **Symptom**: GDELT requests fail with `Read timed out`.
@@ -40,16 +40,16 @@ Access `GET /api/v1/integrations` or visit the **API Integration Manager** in th
      ```
   2. Check stage 4 (`tcp_tls_connection`) latency. If latency exceeds 10s, ensure `GDELT_REQUEST_TIMEOUT=25.0` is configured in `.env`.
 
-### Incident 3: NewsData.io Reporting "Missing Credentials"
-- **Symptom**: Badge displays `Needs API Key`.
+### Incident 3: NewsData.io Reporting "Missing Credentials" (`not_configured`)
+- **Symptom**: Badge displays `Needs API Key` / `Not Configured`.
 - **Action**:
-  1. Add valid API key to `.env`:
+  1. Add valid API key to backend `.env` (local) or Render Dashboard -> Backend Service -> Environment (production; never put `NEWSDATA_API_KEY` in frontend `VITE_*` variables):
      ```bash
      NEWSDATA_API_KEY=pub_xxxxxxxxxxxx
      NEWSDATA_ENABLED=true
      ```
-  2. Restart backend server.
-  3. Click **"Probe"** on the NewsData card to verify authentication without credit consumption.
+  2. Restart/redeploy the backend server.
+  3. Use **Reachability Diagnostic** for a 0-credit network/TLS check, or **Ingestion Test** to perform a 1-credit authenticated verification (`NewsDataClient.probe_credentials()`).
 
 ### Incident 4: NewsData.io Reporting "Auth Failed"
 - **Symptom**: HTTP 401 error returned from NewsData.io.

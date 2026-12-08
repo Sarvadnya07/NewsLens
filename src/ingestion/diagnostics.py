@@ -31,8 +31,6 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-import requests
-
 from src.config import settings
 from src.ingestion import transport
 from src.ingestion.contracts import (
@@ -45,7 +43,6 @@ from src.ingestion.contracts import (
     CATEGORY_MISSING_CREDENTIALS,
     CATEGORY_NONE,
     CATEGORY_RATE_LIMITED,
-    CATEGORY_SCHEMA_ERROR,
     CATEGORY_TIMEOUT,
     CATEGORY_TLS_ERROR,
 )
@@ -61,7 +58,6 @@ from src.ingestion.registry import (
     PROVIDER_REGISTRY,
     ProviderDescriptor,
 )
-from src.models import NormalizedArticle
 from src.storage.database import DatabaseManager
 
 logger = logging.getLogger("newslens.diagnostics")
@@ -181,7 +177,6 @@ class ProviderDiagnosticsRunner:
         """13-stage diagnostic runner for GDELT 2.0 Doc API."""
         stages: List[DiagnosticStageResult] = []
         started_all = time.perf_counter()
-        now_iso = datetime.now(timezone.utc).isoformat()
 
         # Stage 1: Configuration loaded
         enabled = bool(getattr(settings, "GDELT_ENABLED", True))
@@ -340,29 +335,117 @@ class ProviderDiagnosticsRunner:
                 cooldown_remaining=cooldown_remaining,
             )
 
-        # Stage 5, 6, 7: HTTP Request / Status
-        http_start = time.perf_counter()
-        params = {
-            "query": "India",
-            "mode": "artlist",
-            "format": "json",
-            "maxrecords": 5 if full_ingestion_test else 1,
-        }
-        headers = {
-            "User-Agent": "NewsLensIndia/0.1 (Python 3.12; Academic Research)",
-            "Accept": "application/json",
-        }
+        # Stage 5, 6, 7: Rate-Gated Probe via GdeltClient
+        from src.ingestion.gdelt import GdeltClient
+        from src.ingestion.models import (
+            STATUS_INVALID_REQUEST,
+            STATUS_INVALID_RESPONSE,
+            STATUS_NO_RESULTS,
+            STATUS_PROVIDER_UNAVAILABLE,
+            STATUS_RATE_LIMITED,
+            STATUS_TIMEOUT,
+        )
 
-        try:
-            resp = transport.get(
-                descriptor.endpoint_url,
-                params=params,
-                headers=headers,
-                timeout=transport.timeout_tuple(connect=10.0, read=req_timeout),
+        client = GdeltClient(db=self.db)
+        probe_res = client.probe(
+            query="India",
+            max_records=5 if full_ingestion_test else 1,
+            timeout=req_timeout,
+        )
+        http_ms = probe_res.duration_ms
+
+        if probe_res.status == STATUS_RATE_LIMITED:
+            if probe_res.requests_issued == 0:
+                stages.append(
+                    DiagnosticStageResult(
+                        stage_number=5,
+                        stage_name=STAGE_ENDPOINT_REACHABLE,
+                        status="skipped",
+                        latency_ms=round(http_ms, 1),
+                        message=probe_res.error_message
+                        or "Skipped: GDELT rate gate cooldown active.",
+                    )
+                )
+            else:
+                stages.append(
+                    DiagnosticStageResult(
+                        stage_number=5,
+                        stage_name=STAGE_ENDPOINT_REACHABLE,
+                        status="passed",
+                        latency_ms=round(http_ms, 1),
+                        message="Endpoint responded to HTTP request.",
+                    )
+                )
+                stages.append(
+                    DiagnosticStageResult(
+                        stage_number=6,
+                        stage_name=STAGE_HTTP_RESPONSE,
+                        status="passed",
+                        message="HTTP response received.",
+                        details={"status_code": 429},
+                    )
+                )
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=7,
+                    stage_name=STAGE_HTTP_STATUS,
+                    status="failed",
+                    message=probe_res.error_message or "GDELT rate limit active (HTTP 429).",
+                    details={
+                        "status_code": 429,
+                        "cooldown_remaining_seconds": probe_res.cooldown_remaining_seconds,
+                    },
+                )
             )
-            http_ms = (time.perf_counter() - http_start) * 1000
+            return self._conclude_report(
+                descriptor,
+                stages,
+                "rate_limited",
+                CATEGORY_RATE_LIMITED,
+                started_all,
+                probe_res.error_message or "GDELT rate limit active.",
+                cooldown_remaining=float(probe_res.cooldown_remaining_seconds or 0.0),
+            )
 
-            # Stage 5: Reachable
+        if probe_res.status == STATUS_TIMEOUT:
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=5,
+                    stage_name=STAGE_ENDPOINT_REACHABLE,
+                    status="failed",
+                    latency_ms=round(http_ms, 1),
+                    message=probe_res.error_message
+                    or f"GDELT request timed out after {req_timeout}s.",
+                )
+            )
+            return self._conclude_report(
+                descriptor,
+                stages,
+                "unavailable",
+                CATEGORY_TIMEOUT,
+                started_all,
+                probe_res.error_message or "Request timed out.",
+            )
+
+        if probe_res.status in (STATUS_PROVIDER_UNAVAILABLE, STATUS_INVALID_REQUEST):
+            if probe_res.http_status is None:
+                stages.append(
+                    DiagnosticStageResult(
+                        stage_number=5,
+                        stage_name=STAGE_ENDPOINT_REACHABLE,
+                        status="failed",
+                        latency_ms=round(http_ms, 1),
+                        message=probe_res.error_message or "Connection to GDELT failed.",
+                    )
+                )
+                return self._conclude_report(
+                    descriptor,
+                    stages,
+                    "unavailable",
+                    CATEGORY_CONNECTION_ERROR,
+                    started_all,
+                    probe_res.error_message or "Connection failed.",
+                )
             stages.append(
                 DiagnosticStageResult(
                     stage_number=5,
@@ -372,116 +455,75 @@ class ProviderDiagnosticsRunner:
                     message="Endpoint responded to HTTP request.",
                 )
             )
-            # Stage 6: Response received
             stages.append(
                 DiagnosticStageResult(
                     stage_number=6,
                     stage_name=STAGE_HTTP_RESPONSE,
                     status="passed",
-                    message="HTTP response headers and body stream received.",
-                    details={
-                        "status_code": resp.status_code,
-                        "content_type": resp.headers.get("Content-Type"),
-                    },
+                    message="HTTP response received.",
+                    details={"status_code": probe_res.http_status},
                 )
             )
-
-            # Stage 7: HTTP Status
-            if resp.status_code == 200:
-                stages.append(
-                    DiagnosticStageResult(
-                        stage_number=7,
-                        stage_name=STAGE_HTTP_STATUS,
-                        status="passed",
-                        message="HTTP 200 OK accepted.",
-                        details={"status_code": 200},
-                    )
-                )
-            elif resp.status_code == 429:
-                stages.append(
-                    DiagnosticStageResult(
-                        stage_number=7,
-                        stage_name=STAGE_HTTP_STATUS,
-                        status="failed",
-                        message="GDELT returned HTTP 429 (Too Many Requests). Upstream pacing rule: one request every 5s.",
-                        details={"status_code": 429, "body": resp.text[:200]},
-                    )
-                )
-                return self._conclude_report(
-                    descriptor,
-                    stages,
-                    "rate_limited",
-                    CATEGORY_RATE_LIMITED,
-                    started_all,
-                    "GDELT returned HTTP 429 rate limit.",
-                    cooldown_remaining=15.0,
-                )
-            else:
-                stages.append(
-                    DiagnosticStageResult(
-                        stage_number=7,
-                        stage_name=STAGE_HTTP_STATUS,
-                        status="failed",
-                        message=f"GDELT returned HTTP {resp.status_code}.",
-                        details={"status_code": resp.status_code},
-                    )
-                )
-                return self._conclude_report(
-                    descriptor,
-                    stages,
-                    "unavailable",
-                    CATEGORY_HTTP_ERROR,
-                    started_all,
-                    f"HTTP {resp.status_code} returned by GDELT.",
-                )
-
-        except requests.exceptions.Timeout as exc:
-            http_ms = (time.perf_counter() - http_start) * 1000
             stages.append(
                 DiagnosticStageResult(
-                    stage_number=5,
-                    stage_name=STAGE_ENDPOINT_REACHABLE,
+                    stage_number=7,
+                    stage_name=STAGE_HTTP_STATUS,
                     status="failed",
-                    latency_ms=round(http_ms, 1),
-                    message=f"GDELT request timed out after {req_timeout}s.",
+                    message=probe_res.error_message
+                    or f"GDELT returned HTTP {probe_res.http_status}.",
+                    details={"status_code": probe_res.http_status},
                 )
             )
             return self._conclude_report(
                 descriptor,
                 stages,
                 "unavailable",
-                CATEGORY_TIMEOUT,
+                CATEGORY_HTTP_ERROR,
                 started_all,
-                f"Request timed out: {exc}",
-            )
-        except requests.exceptions.RequestException as exc:
-            http_ms = (time.perf_counter() - http_start) * 1000
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=5,
-                    stage_name=STAGE_ENDPOINT_REACHABLE,
-                    status="failed",
-                    latency_ms=round(http_ms, 1),
-                    message=f"Connection to GDELT failed: {exc}",
-                )
-            )
-            return self._conclude_report(
-                descriptor,
-                stages,
-                "unavailable",
-                CATEGORY_CONNECTION_ERROR,
-                started_all,
-                f"Connection failed: {exc}",
+                probe_res.error_message or f"HTTP {probe_res.http_status} returned by GDELT.",
             )
 
-        # Stage 8: Response body valid
-        if transport.looks_like_html(resp):
+        # HTTP 200 reached
+        stages.append(
+            DiagnosticStageResult(
+                stage_number=5,
+                stage_name=STAGE_ENDPOINT_REACHABLE,
+                status="passed",
+                latency_ms=round(http_ms, 1),
+                message=(
+                    "Served from GDELT query cache (0 upstream requests)."
+                    if probe_res.from_cache
+                    else "Endpoint responded to HTTP request."
+                ),
+            )
+        )
+        stages.append(
+            DiagnosticStageResult(
+                stage_number=6,
+                stage_name=STAGE_HTTP_RESPONSE,
+                status="passed",
+                message="HTTP response headers and body stream received.",
+                details={"status_code": 200, "from_cache": probe_res.from_cache},
+            )
+        )
+        stages.append(
+            DiagnosticStageResult(
+                stage_number=7,
+                stage_name=STAGE_HTTP_STATUS,
+                status="passed",
+                message="HTTP 200 OK accepted.",
+                details={"status_code": 200},
+            )
+        )
+
+        # Stage 8 & 9: Response body & schema
+        if probe_res.status == STATUS_INVALID_RESPONSE:
             stages.append(
                 DiagnosticStageResult(
                     stage_number=8,
                     stage_name=STAGE_RESPONSE_BODY,
                     status="failed",
-                    message="GDELT returned HTML error page instead of JSON payload.",
+                    message=probe_res.error_message or "GDELT returned an invalid payload.",
                 )
             )
             return self._conclude_report(
@@ -490,67 +532,24 @@ class ProviderDiagnosticsRunner:
                 "degraded",
                 CATEGORY_INVALID_RESPONSE,
                 started_all,
-                "HTML returned instead of JSON.",
+                probe_res.error_message or "Invalid JSON payload.",
             )
 
-        try:
-            data = resp.json()
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=8,
-                    stage_name=STAGE_RESPONSE_BODY,
-                    status="passed",
-                    message="Response body is valid parseable JSON.",
-                )
+        stages.append(
+            DiagnosticStageResult(
+                stage_number=8,
+                stage_name=STAGE_RESPONSE_BODY,
+                status="passed",
+                message="Response body is valid parseable JSON.",
             )
-        except ValueError as exc:
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=8,
-                    stage_name=STAGE_RESPONSE_BODY,
-                    status="failed",
-                    message=f"JSON parsing failed: {exc}",
-                )
-            )
-            return self._conclude_report(
-                descriptor,
-                stages,
-                "degraded",
-                CATEGORY_INVALID_RESPONSE,
-                started_all,
-                "Invalid JSON payload.",
-            )
-
-        # Stage 9: Response schema recognized
-        raw_articles = data.get("articles")
-        if raw_articles is None:
-            # GDELT returns {} on 0 matches
-            raw_articles = []
-        if not isinstance(raw_articles, list):
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=9,
-                    stage_name=STAGE_RESPONSE_SCHEMA,
-                    status="failed",
-                    message="Schema error: 'articles' property is not a list.",
-                )
-            )
-            return self._conclude_report(
-                descriptor,
-                stages,
-                "degraded",
-                CATEGORY_SCHEMA_ERROR,
-                started_all,
-                "'articles' property is not a list.",
-            )
-
+        )
         stages.append(
             DiagnosticStageResult(
                 stage_number=9,
                 stage_name=STAGE_RESPONSE_SCHEMA,
                 status="passed",
-                message=f"GDELT schema recognized ('articles' array present with {len(raw_articles)} items).",
-                details={"items_count": len(raw_articles)},
+                message=f"GDELT schema recognized ({probe_res.items_count} normalized items).",
+                details={"items_count": probe_res.items_count},
             )
         )
 
@@ -580,34 +579,23 @@ class ProviderDiagnosticsRunner:
                 can_ingest=True,
             )
 
-        # Stage 10: Articles extracted
+        normalized = list(probe_res.articles)
         stages.append(
             DiagnosticStageResult(
                 stage_number=10,
                 stage_name=STAGE_ARTICLES_EXTRACTED,
                 status="passed",
-                message=f"Extracted {len(raw_articles)} raw article items from GDELT.",
+                message=f"Extracted {len(normalized)} article items from GDELT.",
             )
         )
-
-        # Stage 11: Articles normalized
-        from src.ingestion.gdelt import GdeltClient
-
-        client = GdeltClient(db=self.db)
-        normalized: List[NormalizedArticle] = []
-        for item in raw_articles:
-            art = client._normalize_item(
-                item, keyword="India", default_country="IN", now_iso=now_iso
-            )
-            if art:
-                normalized.append(art)
-
         stages.append(
             DiagnosticStageResult(
                 stage_number=11,
                 stage_name=STAGE_ARTICLES_NORMALIZED,
-                status="passed" if (normalized or not raw_articles) else "failed",
-                message=f"Normalized {len(normalized)} of {len(raw_articles)} articles.",
+                status="passed"
+                if (normalized or probe_res.status == STATUS_NO_RESULTS)
+                else "failed",
+                message=f"Normalized {len(normalized)} articles.",
                 details={"normalized_count": len(normalized)},
             )
         )
@@ -793,214 +781,24 @@ class ProviderDiagnosticsRunner:
                 descriptor, stages, "unavailable", cat, started_all, f"Connection error: {exc}"
             )
 
-        # Stage 5, 6, 7: HTTP Request / Auth Verification
-        http_start = time.perf_counter()
-        headers = {
-            "X-ACCESS-KEY": api_key,
-            "User-Agent": "NewsLensIndia/0.1 (Python 3.12; Academic Research)",
-            "Accept": "application/json",
-        }
-        params: Dict[str, Any] = {"country": "in", "size": 1}
-
-        try:
-            resp = transport.get(
-                descriptor.endpoint_url,
-                params=params,
-                headers=headers,
-                timeout=transport.timeout_tuple(connect=10.0, read=15.0),
-            )
-            http_ms = (time.perf_counter() - http_start) * 1000
-
-            # Stage 5: Reachable
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=5,
-                    stage_name=STAGE_ENDPOINT_REACHABLE,
-                    status="passed",
-                    latency_ms=round(http_ms, 1),
-                    message="NewsData.io endpoint reached successfully.",
-                )
-            )
-            # Stage 6: Response received
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=6,
-                    stage_name=STAGE_HTTP_RESPONSE,
-                    status="passed",
-                    message="HTTP response received.",
-                    details={"status_code": resp.status_code},
-                )
-            )
-
-            # Stage 7: HTTP Status / Credential validity
-            if resp.status_code == 200:
-                stages.append(
-                    DiagnosticStageResult(
-                        stage_number=7,
-                        stage_name=STAGE_HTTP_STATUS,
-                        status="passed",
-                        message="HTTP 200 OK (API key accepted by NewsData.io).",
-                        details={"status_code": 200},
-                    )
-                )
-            elif resp.status_code in (401, 403):
-                stages.append(
-                    DiagnosticStageResult(
-                        stage_number=7,
-                        stage_name=STAGE_HTTP_STATUS,
-                        status="failed",
-                        message=f"Authentication failed (HTTP {resp.status_code}): NEWSDATA_API_KEY was rejected by provider.",
-                        details={"status_code": resp.status_code},
-                    )
-                )
-                return self._conclude_report(
-                    descriptor,
-                    stages,
-                    "auth_failed",
-                    CATEGORY_AUTH_ERROR,
-                    started_all,
-                    f"Authentication rejected by provider (HTTP {resp.status_code}).",
-                )
-            elif resp.status_code == 429:
-                stages.append(
-                    DiagnosticStageResult(
-                        stage_number=7,
-                        stage_name=STAGE_HTTP_STATUS,
-                        status="failed",
-                        message="NewsData.io returned HTTP 429: Account plan quota or rate limit exceeded.",
-                        details={"status_code": 429},
-                    )
-                )
-                return self._conclude_report(
-                    descriptor,
-                    stages,
-                    "rate_limited",
-                    CATEGORY_RATE_LIMITED,
-                    started_all,
-                    "NewsData.io credit limit or rate limit exceeded (HTTP 429).",
-                )
-            else:
-                stages.append(
-                    DiagnosticStageResult(
-                        stage_number=7,
-                        stage_name=STAGE_HTTP_STATUS,
-                        status="failed",
-                        message=f"NewsData.io returned unexpected HTTP {resp.status_code}.",
-                        details={"status_code": resp.status_code},
-                    )
-                )
-                return self._conclude_report(
-                    descriptor,
-                    stages,
-                    "unavailable",
-                    CATEGORY_HTTP_ERROR,
-                    started_all,
-                    f"NewsData.io returned HTTP {resp.status_code}.",
-                )
-
-        except requests.exceptions.Timeout as exc:
-            http_ms = (time.perf_counter() - http_start) * 1000
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=5,
-                    stage_name=STAGE_ENDPOINT_REACHABLE,
-                    status="failed",
-                    latency_ms=round(http_ms, 1),
-                    message="NewsData.io request timed out.",
-                )
-            )
-            return self._conclude_report(
-                descriptor,
-                stages,
-                "unavailable",
-                CATEGORY_TIMEOUT,
-                started_all,
-                f"Request timed out: {exc}",
-            )
-        except requests.exceptions.RequestException as exc:
-            http_ms = (time.perf_counter() - http_start) * 1000
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=5,
-                    stage_name=STAGE_ENDPOINT_REACHABLE,
-                    status="failed",
-                    latency_ms=round(http_ms, 1),
-                    message=f"Connection to NewsData.io failed: {exc}",
-                )
-            )
-            return self._conclude_report(
-                descriptor,
-                stages,
-                "unavailable",
-                CATEGORY_CONNECTION_ERROR,
-                started_all,
-                f"Connection failed: {exc}",
-            )
-
-        # Stage 8: Response body valid
-        try:
-            data = resp.json()
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=8,
-                    stage_name=STAGE_RESPONSE_BODY,
-                    status="passed",
-                    message="Response body is valid parseable JSON.",
-                )
-            )
-        except ValueError as exc:
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=8,
-                    stage_name=STAGE_RESPONSE_BODY,
-                    status="failed",
-                    message=f"JSON parsing failed: {exc}",
-                )
-            )
-            return self._conclude_report(
-                descriptor,
-                stages,
-                "degraded",
-                CATEGORY_INVALID_RESPONSE,
-                started_all,
-                "Invalid JSON payload.",
-            )
-
-        # Stage 9: Response schema recognized
-        status_field = data.get("status")
-        results = data.get("results")
-        if status_field != "success" or not isinstance(results, list):
-            stages.append(
-                DiagnosticStageResult(
-                    stage_number=9,
-                    stage_name=STAGE_RESPONSE_SCHEMA,
-                    status="failed",
-                    message="Schema error: expected status='success' and 'results' list.",
-                    details={"status": status_field},
-                )
-            )
-            return self._conclude_report(
-                descriptor,
-                stages,
-                "degraded",
-                CATEGORY_SCHEMA_ERROR,
-                started_all,
-                "Schema missing 'results' list.",
-            )
-
-        stages.append(
-            DiagnosticStageResult(
-                stage_number=9,
-                stage_name=STAGE_RESPONSE_SCHEMA,
-                status="passed",
-                message=f"NewsData.io schema recognized (status='success', totalResults={data.get('totalResults')}).",
-                details={"total_results": data.get("totalResults")},
-            )
-        )
-
-        # Stages 10-13 (Extraction, Normalization, Persistence, Ingestion Completion)
+        # Stage 5+: Network-only check vs Quota-Accounted Authenticated Probe
         if not full_ingestion_test:
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=5,
+                    stage_name=STAGE_ENDPOINT_REACHABLE,
+                    status="passed",
+                    message=(
+                        "DNS resolution and TLS handshake succeeded "
+                        "(network-only check; 0 NewsData.io API credits consumed)."
+                    ),
+                )
+            )
             for st_num, st_name in [
+                (6, STAGE_HTTP_RESPONSE),
+                (7, STAGE_HTTP_STATUS),
+                (8, STAGE_RESPONSE_BODY),
+                (9, STAGE_RESPONSE_SCHEMA),
                 (10, STAGE_ARTICLES_EXTRACTED),
                 (11, STAGE_ARTICLES_NORMALIZED),
                 (12, STAGE_DB_PERSISTENCE),
@@ -1011,7 +809,10 @@ class ProviderDiagnosticsRunner:
                         stage_number=st_num,
                         stage_name=st_name,
                         status="skipped",
-                        message="Skipped in connectivity diagnostic mode.",
+                        message=(
+                            "Skipped in network-only diagnostic mode (0 credits consumed). "
+                            "Run Full Ingestion Test to verify API key and response."
+                        ),
                     )
                 )
             return self._conclude_report(
@@ -1020,34 +821,283 @@ class ProviderDiagnosticsRunner:
                 "healthy",
                 CATEGORY_NONE,
                 started_all,
-                "NewsData.io connectivity & authentication verified.",
+                "NewsData.io network reachability verified (0 credits consumed; API key not tested in network-only mode).",
                 can_ingest=True,
             )
 
-        # Stage 10: Articles extracted
+        from src.ingestion.models import (
+            STATUS_AUTH_FAILED,
+            STATUS_DISABLED,
+            STATUS_FORBIDDEN,
+            STATUS_INVALID_REQUEST,
+            STATUS_INVALID_RESPONSE,
+            STATUS_NO_RESULTS,
+            STATUS_PROVIDER_UNAVAILABLE,
+            STATUS_QUOTA_EXCEEDED,
+            STATUS_RATE_LIMITED,
+            STATUS_TIMEOUT,
+        )
+        from src.ingestion.newsdata import NewsDataClient
+
+        client = NewsDataClient(db=self.db)
+        probe_res = client.probe_credentials()
+        http_ms = probe_res.duration_ms
+
+        if probe_res.status == STATUS_DISABLED:
+            return self._conclude_report(
+                descriptor,
+                stages,
+                "not_configured",
+                CATEGORY_CONFIG_ERROR,
+                started_all,
+                probe_res.error_message or "NEWSDATA_API_KEY is not configured.",
+            )
+
+        if probe_res.status in (STATUS_QUOTA_EXCEEDED, STATUS_RATE_LIMITED):
+            if probe_res.requests_issued == 0:
+                stages.append(
+                    DiagnosticStageResult(
+                        stage_number=5,
+                        stage_name=STAGE_ENDPOINT_REACHABLE,
+                        status="skipped",
+                        latency_ms=round(http_ms, 1),
+                        message=probe_res.error_message
+                        or "Skipped: local NewsData.io quota budget exhausted.",
+                    )
+                )
+            else:
+                stages.append(
+                    DiagnosticStageResult(
+                        stage_number=5,
+                        stage_name=STAGE_ENDPOINT_REACHABLE,
+                        status="passed",
+                        latency_ms=round(http_ms, 1),
+                        message="NewsData.io endpoint reached successfully.",
+                    )
+                )
+                stages.append(
+                    DiagnosticStageResult(
+                        stage_number=6,
+                        stage_name=STAGE_HTTP_RESPONSE,
+                        status="passed",
+                        message="HTTP response received.",
+                        details={"status_code": probe_res.http_status or 429},
+                    )
+                )
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=7,
+                    stage_name=STAGE_HTTP_STATUS,
+                    status="failed",
+                    message=probe_res.error_message or "NewsData.io quota or rate limit exceeded.",
+                    details={"status_code": probe_res.http_status},
+                )
+            )
+            return self._conclude_report(
+                descriptor,
+                stages,
+                "rate_limited",
+                CATEGORY_RATE_LIMITED,
+                started_all,
+                probe_res.error_message or "NewsData.io quota or rate limit exceeded.",
+            )
+
+        if probe_res.status in (STATUS_AUTH_FAILED, STATUS_FORBIDDEN):
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=5,
+                    stage_name=STAGE_ENDPOINT_REACHABLE,
+                    status="passed",
+                    latency_ms=round(http_ms, 1),
+                    message="NewsData.io endpoint reached successfully.",
+                )
+            )
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=6,
+                    stage_name=STAGE_HTTP_RESPONSE,
+                    status="passed",
+                    message="HTTP response received.",
+                    details={"status_code": probe_res.http_status},
+                )
+            )
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=7,
+                    stage_name=STAGE_HTTP_STATUS,
+                    status="failed",
+                    message=probe_res.error_message
+                    or f"Authentication failed (HTTP {probe_res.http_status}).",
+                    details={"status_code": probe_res.http_status},
+                )
+            )
+            return self._conclude_report(
+                descriptor,
+                stages,
+                "auth_failed",
+                CATEGORY_AUTH_ERROR,
+                started_all,
+                probe_res.error_message
+                or f"Authentication rejected by provider (HTTP {probe_res.http_status}).",
+            )
+
+        if probe_res.status == STATUS_TIMEOUT:
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=5,
+                    stage_name=STAGE_ENDPOINT_REACHABLE,
+                    status="failed",
+                    latency_ms=round(http_ms, 1),
+                    message=probe_res.error_message or "NewsData.io request timed out.",
+                )
+            )
+            return self._conclude_report(
+                descriptor,
+                stages,
+                "unavailable",
+                CATEGORY_TIMEOUT,
+                started_all,
+                probe_res.error_message or "Request timed out.",
+            )
+
+        if probe_res.status in (STATUS_PROVIDER_UNAVAILABLE, STATUS_INVALID_REQUEST):
+            if probe_res.http_status is None:
+                stages.append(
+                    DiagnosticStageResult(
+                        stage_number=5,
+                        stage_name=STAGE_ENDPOINT_REACHABLE,
+                        status="failed",
+                        latency_ms=round(http_ms, 1),
+                        message=probe_res.error_message or "Connection to NewsData.io failed.",
+                    )
+                )
+                return self._conclude_report(
+                    descriptor,
+                    stages,
+                    "unavailable",
+                    CATEGORY_CONNECTION_ERROR,
+                    started_all,
+                    probe_res.error_message or "Connection failed.",
+                )
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=5,
+                    stage_name=STAGE_ENDPOINT_REACHABLE,
+                    status="passed",
+                    latency_ms=round(http_ms, 1),
+                    message="NewsData.io endpoint reached successfully.",
+                )
+            )
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=6,
+                    stage_name=STAGE_HTTP_RESPONSE,
+                    status="passed",
+                    message="HTTP response received.",
+                    details={"status_code": probe_res.http_status},
+                )
+            )
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=7,
+                    stage_name=STAGE_HTTP_STATUS,
+                    status="failed",
+                    message=probe_res.error_message
+                    or f"NewsData.io returned HTTP {probe_res.http_status}.",
+                    details={"status_code": probe_res.http_status},
+                )
+            )
+            return self._conclude_report(
+                descriptor,
+                stages,
+                "unavailable",
+                CATEGORY_HTTP_ERROR,
+                started_all,
+                probe_res.error_message or f"NewsData.io returned HTTP {probe_res.http_status}.",
+            )
+
+        # HTTP 200 reached
+        stages.append(
+            DiagnosticStageResult(
+                stage_number=5,
+                stage_name=STAGE_ENDPOINT_REACHABLE,
+                status="passed",
+                latency_ms=round(http_ms, 1),
+                message="NewsData.io endpoint reached successfully (1 API credit accounted).",
+            )
+        )
+        stages.append(
+            DiagnosticStageResult(
+                stage_number=6,
+                stage_name=STAGE_HTTP_RESPONSE,
+                status="passed",
+                message="HTTP response received.",
+                details={"status_code": 200},
+            )
+        )
+        stages.append(
+            DiagnosticStageResult(
+                stage_number=7,
+                stage_name=STAGE_HTTP_STATUS,
+                status="passed",
+                message="HTTP 200 OK (API key accepted by NewsData.io).",
+                details={"status_code": 200},
+            )
+        )
+
+        if probe_res.status == STATUS_INVALID_RESPONSE:
+            stages.append(
+                DiagnosticStageResult(
+                    stage_number=8,
+                    stage_name=STAGE_RESPONSE_BODY,
+                    status="failed",
+                    message=probe_res.error_message or "NewsData.io returned an invalid payload.",
+                )
+            )
+            return self._conclude_report(
+                descriptor,
+                stages,
+                "degraded",
+                CATEGORY_INVALID_RESPONSE,
+                started_all,
+                probe_res.error_message or "Invalid JSON payload.",
+            )
+
+        stages.append(
+            DiagnosticStageResult(
+                stage_number=8,
+                stage_name=STAGE_RESPONSE_BODY,
+                status="passed",
+                message="Response body is valid parseable JSON.",
+            )
+        )
+        stages.append(
+            DiagnosticStageResult(
+                stage_number=9,
+                stage_name=STAGE_RESPONSE_SCHEMA,
+                status="passed",
+                message=f"NewsData.io schema recognized ({probe_res.items_count} normalized items).",
+                details={"items_count": probe_res.items_count},
+            )
+        )
+
+        normalized = list(probe_res.articles)
         stages.append(
             DiagnosticStageResult(
                 stage_number=10,
                 stage_name=STAGE_ARTICLES_EXTRACTED,
                 status="passed",
-                message=f"Extracted {len(results)} raw article items from NewsData.io.",
+                message=f"Extracted {len(normalized)} article items from NewsData.io.",
             )
         )
-
-        # Stage 11: Articles normalized
-        from src.ingestion.newsdata import NewsDataClient
-
-        client = NewsDataClient(db=self.db)
-        normalized = client._normalize_items(
-            results, discovery_profile="india_publishers", query_used="India"
-        )
-
         stages.append(
             DiagnosticStageResult(
                 stage_number=11,
                 stage_name=STAGE_ARTICLES_NORMALIZED,
-                status="passed" if normalized else "failed",
-                message=f"Normalized {len(normalized)} of {len(results)} articles.",
+                status="passed"
+                if (normalized or probe_res.status == STATUS_NO_RESULTS)
+                else "failed",
+                message=f"Normalized {len(normalized)} articles.",
             )
         )
 

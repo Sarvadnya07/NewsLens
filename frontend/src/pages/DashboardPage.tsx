@@ -139,16 +139,29 @@ export const DashboardPage: React.FC = () => {
       {(rateLimitedProviders.length > 0 || needsCredentialProviders.length > 0) && (
         <div className="p-3.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-start gap-3 shadow-xs">
           <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <span className="font-bold">Operational Notice:</span>
-            {rateLimitedProviders.length > 0 && (
-              <p>
-                Provider rate-limits detected on: {rateLimitedProviders.map((p) => p.provider_name).join(', ')}. Ingestion has entered safe exponential backoff.
-              </p>
-            )}
+            {rateLimitedProviders.map((p) => {
+              const remaining = Math.max(0, Math.round(p.cooldown_remaining_seconds ?? 0));
+              const lastAttempt = p.last_attempt_at
+                ? new Date(p.last_attempt_at).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : 'Unknown';
+              return (
+                <p key={p.provider_id}>
+                  <strong>{p.provider_name}</strong> ({p.error_category || 'rate_limited'}) &mdash; Last failure: {lastAttempt}.{' '}
+                  {remaining > 0
+                    ? `Cooldown active (${remaining}s remaining; retry deferred until cooldown expires).`
+                    : 'Cooldown elapsed (eligible for retry).'}
+                </p>
+              );
+            })}
             {needsCredentialProviders.length > 0 && (
               <p>
-                Pending API keys for: {needsCredentialProviders.map((p) => p.provider_name).join(', ')}. Configure in Integrations to enable full upstream streams.
+                <strong>Configuration required</strong> for: {needsCredentialProviders.map((p) => p.provider_name).join(', ')}. Set{' '}
+                <code>NEWSDATA_API_KEY</code> in the backend hosting environment (e.g., Render) to enable full upstream streams.
               </p>
             )}
           </div>

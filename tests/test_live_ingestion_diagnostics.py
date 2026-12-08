@@ -388,6 +388,7 @@ def test_newsdata_13_stage_diagnostic_runner(isolated_test_db):
             ],
         }
     )
+    mock_resp.content = mock_resp.text.encode("utf-8")
     mock_resp.json.return_value = json.loads(mock_resp.text)
 
     with (
@@ -396,12 +397,12 @@ def test_newsdata_13_stage_diagnostic_runner(isolated_test_db):
         patch("socket.gethostbyname", return_value="127.0.0.1"),
         patch("socket.create_connection", return_value=MagicMock()),
         patch("ssl.create_default_context"),
-        patch("src.ingestion.diagnostics.transport.get", return_value=mock_resp),
+        patch("src.ingestion.transport.get", return_value=mock_resp),
     ):
-        # Reachability mode
+        # Network-only reachability mode (0 API credits consumed)
         report = runner.run_diagnostics(CANONICAL_NEWSDATA_ID, full_ingestion_test=False)
         assert report.overall_status == "healthy"
-        assert report.passed_stages == 9
+        assert report.passed_stages == 5
 
         # Full ingestion mode
         report_full = runner.run_diagnostics(CANONICAL_NEWSDATA_ID, full_ingestion_test=True)

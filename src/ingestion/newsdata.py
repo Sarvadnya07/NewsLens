@@ -265,6 +265,100 @@ class NewsDataClient:
         if elapsed < 1.0:
             time.sleep(1.0 - elapsed)
 
+    def probe_credentials(self, timeout: Optional[float] = None) -> ProviderFetchResult:
+        """Executes a single quota-accounted authenticated probe against NewsData.io."""
+        start_time = time.perf_counter()
+        source_id = CANONICAL_NEWSDATA_ID
+        source_name = CANONICAL_NEWSDATA_NAME
+
+        if not self.is_configured:
+            return ProviderFetchResult(
+                source_id=source_id,
+                source_name=source_name,
+                source_type="newsdata",
+                status=STATUS_DISABLED,
+                articles=[],
+                items_count=0,
+                duration_ms=0.0,
+                error_message="NewsData.io API key is not configured (NEWSDATA_API_KEY).",
+                requests_issued=0,
+            )
+
+        with self._concurrency_lock:
+            reservation_id: Optional[int] = None
+            if self.db:
+                allowed, reason, reservation_id = self.db.reserve_provider_budget(
+                    provider_id=source_id,
+                    profile="diagnostic_probe",
+                    daily_budget=self.daily_budget,
+                    rolling_15m_budget=self.rolling_15m_budget,
+                    min_interval_seconds=self.min_interval_seconds,
+                    credits=1,
+                )
+                if not allowed:
+                    return ProviderFetchResult(
+                        source_id=source_id,
+                        source_name=source_name,
+                        source_type="newsdata",
+                        status=STATUS_QUOTA_EXCEEDED,
+                        articles=[],
+                        items_count=0,
+                        duration_ms=(time.perf_counter() - start_time) * 1000,
+                        error_message=reason,
+                        requests_issued=0,
+                    )
+
+            req_start = time.perf_counter()
+            try:
+                res = self._execute_request(
+                    {"country": "in", "size": 1},
+                    max_retries=0,
+                    timeout=timeout,
+                )
+            except Exception as exc:
+                req_latency = (time.perf_counter() - req_start) * 1000
+                if self.db and reservation_id is not None:
+                    self.db.finalize_provider_request(
+                        reservation_id=reservation_id,
+                        status_code=None,
+                        outcome=STATUS_PROVIDER_UNAVAILABLE,
+                        latency_ms=req_latency,
+                        credits_consumed=1,
+                    )
+                raise exc
+
+            req_latency = (time.perf_counter() - req_start) * 1000
+            status = res.get("status", STATUS_PROVIDER_UNAVAILABLE)
+            http_status = res.get("http_status")
+            if self.db and reservation_id is not None:
+                self.db.finalize_provider_request(
+                    reservation_id=reservation_id,
+                    status_code=http_status,
+                    outcome=status,
+                    latency_ms=req_latency,
+                    credits_consumed=1,
+                )
+
+            articles: List[NormalizedArticle] = []
+            if status == STATUS_SUCCESS:
+                raw_results = res.get("raw_items") or []
+                articles = self._normalize_items(
+                    raw_results, discovery_profile="india_publishers", query_used="India"
+                )
+
+            return ProviderFetchResult(
+                source_id=source_id,
+                source_name=source_name,
+                source_type="newsdata",
+                status=status,
+                articles=articles,
+                items_count=len(articles),
+                duration_ms=(time.perf_counter() - start_time) * 1000,
+                http_status=http_status,
+                error_message=res.get("error_message"),
+                requests_issued=1,
+            )
+
     def fetch_profile(
         self,
         profile: str = PROFILE_INDIA_PUBLISHERS,
@@ -622,7 +716,13 @@ class NewsDataClient:
             "error_message": f"NewsData.io returned HTTP {code}.",
         }
 
-    def _execute_request(self, params: Dict[str, Any]) -> Dict[str, Any]:
+    def _execute_request(
+        self,
+        params: Dict[str, Any],
+        *,
+        max_retries: Optional[int] = None,
+        timeout: Optional[float] = None,
+    ) -> Dict[str, Any]:
         """Executes a single HTTP GET request against NewsData.io with secure headers."""
         headers = {
             "X-ACCESS-KEY": self.api_key,
@@ -632,8 +732,10 @@ class NewsDataClient:
 
         resp: Optional[requests.Response] = None
         last_error_msg: Optional[str] = None
+        retries = self.max_retries if max_retries is None else max(0, int(max_retries))
+        req_timeout = float(self.request_timeout if timeout is None else timeout)
 
-        for attempt in range(self.max_retries + 1):
+        for attempt in range(retries + 1):
             self._throttle()
             try:
                 self._last_request_time = time.time()
@@ -641,14 +743,12 @@ class NewsDataClient:
                     self.endpoint_url,
                     params=params,
                     headers=headers,
-                    timeout=transport.timeout_tuple(
-                        min(self.request_timeout, 10), self.request_timeout
-                    ),
+                    timeout=transport.timeout_tuple(min(req_timeout, 10), req_timeout),
                 )
                 break
             except requests.exceptions.Timeout as e:
                 last_error_msg = f"NewsData.io timeout: {e}"
-                if attempt < self.max_retries:
+                if attempt < retries:
                     time.sleep(self.retry_delay_seconds)
                 else:
                     return {
@@ -657,7 +757,7 @@ class NewsDataClient:
                     }
             except (requests.exceptions.ConnectionError, requests.exceptions.RequestException) as e:
                 last_error_msg = f"NewsData.io connection error: {e}"
-                if attempt < self.max_retries:
+                if attempt < retries:
                     time.sleep(self.retry_delay_seconds)
                 else:
                     return {

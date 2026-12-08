@@ -101,7 +101,8 @@ class GdeltClient:
     _shared_gate: Optional[RateGate] = None
     _gates: List[RateGate] = []
     _query_cache: Dict[str, Tuple[float, ProviderFetchResult]] = {}
-    _cache_ttl: float = 120.0  # short-lived cache for identical queries
+    _cache_ttl: float = float(getattr(settings, "GDELT_QUERY_CACHE_TTL_SECONDS", 300.0))
+    _in_flight: Dict[str, "_InFlightQuery"] = {}
 
     def __init__(
         self,
@@ -200,6 +201,7 @@ class GdeltClient:
             cls._shared_gate = None
             cls._gates = []
             cls._query_cache = {}
+            cls._in_flight = {}
         for gate in gates:
             try:
                 gate.reset()
@@ -385,11 +387,10 @@ class GdeltClient:
                 counters["retries"] += 1
                 time.sleep(min(retry_after, self.max_cooldown_seconds) + random.uniform(0, 0.25))
                 return None, retry_after
-            cooldown = min(
-                retry_after if retry_after is not None else self.circuit_cooldown_seconds,
-                self.max_cooldown_seconds,
+            cooldown = self._gate.trip_progressive(
+                retry_after=retry_after,
+                reason="http_429",
             )
-            self._gate.trip(cooldown)
             return (
                 self._result(
                     STATUS_RATE_LIMITED,
@@ -496,7 +497,10 @@ class GdeltClient:
             )
 
         params = self._build_params(cleaned_query, country, language, timespan, bounded_records)
-        cache_key = f"{params['query']}|{timespan}|{bounded_records}"
+        cache_key = (
+            f"{params['query'].strip().lower()}|"
+            f"{str(timespan or '').strip().lower()}|{bounded_records}"
+        )
 
         cached = self._cached_result(cache_key)
         if cached is not None:
@@ -510,41 +514,209 @@ class GdeltClient:
                 from_cache=True,
             )
 
-        response, failure_result, retry_after = self._get_with_retries(params, started, counters)
-        if failure_result is not None:
-            return failure_result
+        inflight, is_leader = self._acquire_inflight(cache_key)
+        if not is_leader and inflight is not None:
+            inflight.event.wait(timeout=max(self.request_timeout + 15.0, 30.0))
+            if inflight.result is not None:
+                shared = inflight.result
+                return self._result(
+                    shared.status,
+                    started,
+                    counters,
+                    articles=list(shared.articles),
+                    error=shared.error_message,
+                    http_status=shared.http_status,
+                    cooldown=shared.cooldown_remaining_seconds,
+                    retry_after=shared.retry_after_seconds,
+                    from_cache=True,
+                    duplicates=shared.duplicate_records,
+                )
 
-        parsed = self._parse_response(response, counters, cleaned_query)
-        if isinstance(parsed, ProviderFetchResult):
-            return parsed
+        result: Optional[ProviderFetchResult] = None
+        try:
+            response, failure_result, retry_after = self._get_with_retries(
+                params, started, counters
+            )
+            if failure_result is not None:
+                result = failure_result
+                return result
 
-        articles, invalid, duplicates = parsed
-        if articles:
-            status = STATUS_SUCCESS
-        elif invalid:
-            status = STATUS_INVALID_RESPONSE
-        else:
-            status = STATUS_NO_RESULTS
+            parsed = self._parse_response(response, counters, cleaned_query)
+            if isinstance(parsed, ProviderFetchResult):
+                result = parsed
+                return result
 
-        self._gate.record_outcome(status)
+            articles, invalid, duplicates = parsed
+            if articles:
+                status = STATUS_SUCCESS
+            elif invalid:
+                status = STATUS_INVALID_RESPONSE
+            else:
+                status = STATUS_NO_RESULTS
 
-        result = self._result(
-            status,
-            started,
-            counters,
-            articles=articles,
-            http_status=200,
-            duplicates=duplicates,
-            retry_after=retry_after,
-            error=(
-                f"GDELT returned {invalid} record(s) that failed validation."
-                if status == STATUS_INVALID_RESPONSE
-                else None
-            ),
-        )
-        if status == STATUS_SUCCESS:
-            self._cache_result(cache_key, result)
-        return result
+            self._gate.record_outcome(status)
+
+            result = self._result(
+                status,
+                started,
+                counters,
+                articles=articles,
+                http_status=200,
+                duplicates=duplicates,
+                retry_after=retry_after,
+                error=(
+                    f"GDELT returned {invalid} record(s) that failed validation."
+                    if status == STATUS_INVALID_RESPONSE
+                    else None
+                ),
+            )
+            if status == STATUS_SUCCESS:
+                self._cache_result(cache_key, result)
+            return result
+        finally:
+            if is_leader and inflight is not None:
+                self._release_inflight(cache_key, inflight, result)
+
+    def probe(
+        self,
+        query: str = "India",
+        max_records: int = 1,
+        timeout: Optional[float] = None,
+    ) -> ProviderFetchResult:
+        """Executes a single rate-gated diagnostic probe against GDELT."""
+        started = time.perf_counter()
+        counters = {"requests": 0, "retries": 0, "invalid": 0}
+        if not self.enabled:
+            return self._result(
+                STATUS_DISABLED,
+                started,
+                counters,
+                error="GDELT ingestion is disabled (GDELT_ENABLED=false).",
+            )
+
+        cleaned_query = (query or "India").strip() or "India"
+        bounded_records = max(1, min(int(max_records), self.max_records_ceiling))
+        params: Dict[str, Any] = {
+            "query": cleaned_query,
+            "mode": "artlist",
+            "format": "json",
+            "maxrecords": bounded_records,
+        }
+        cache_key = f"probe|{cleaned_query.lower()}|{bounded_records}"
+
+        cached = self._cached_result(cache_key)
+        if cached is not None:
+            return self._result(
+                cached.status,
+                started,
+                counters,
+                articles=list(cached.articles),
+                http_status=cached.http_status,
+                from_cache=True,
+            )
+
+        inflight, is_leader = self._acquire_inflight(cache_key)
+        if not is_leader and inflight is not None:
+            inflight.event.wait(timeout=max((timeout or self.request_timeout) + 10.0, 20.0))
+            if inflight.result is not None:
+                shared = inflight.result
+                return self._result(
+                    shared.status,
+                    started,
+                    counters,
+                    articles=list(shared.articles),
+                    error=shared.error_message,
+                    http_status=shared.http_status,
+                    cooldown=shared.cooldown_remaining_seconds,
+                    retry_after=shared.retry_after_seconds,
+                    from_cache=True,
+                    duplicates=shared.duplicate_records,
+                )
+
+        result: Optional[ProviderFetchResult] = None
+        try:
+            gate_decision = self._wait_for_slot()
+            if gate_decision is not None:
+                result = self._result(
+                    STATUS_RATE_LIMITED,
+                    started,
+                    counters,
+                    error=gate_decision.message,
+                    http_status=429,
+                    cooldown=gate_decision.remaining,
+                )
+                return result
+
+            counters["requests"] += 1
+            read_timeout = float(timeout if timeout is not None else self.request_timeout)
+            try:
+                response = transport.get(
+                    GDELT_DOC_ENDPOINT,
+                    params=params,
+                    headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
+                    timeout=transport.timeout_tuple(10.0, read_timeout),
+                )
+            except Exception as exc:
+                is_timeout = isinstance(exc, requests.exceptions.Timeout)
+                status = STATUS_TIMEOUT if is_timeout else STATUS_PROVIDER_UNAVAILABLE
+                self._gate.record_outcome(status)
+                result = self._result(
+                    status,
+                    started,
+                    counters,
+                    error="GDELT connection timed out."
+                    if is_timeout
+                    else "GDELT endpoint unreachable.",
+                )
+                return result
+
+            code = int(getattr(response, "status_code", 0) or 0)
+            if code != 200:
+                failure, _ = self._classify_non_200_response(
+                    response, code, attempt=0, max_attempts=1, started=started, counters=counters
+                )
+                result = failure or self._result(
+                    STATUS_PROVIDER_UNAVAILABLE,
+                    started,
+                    counters,
+                    error=f"GDELT server error (HTTP {code}).",
+                    http_status=code,
+                )
+                return result
+
+            parsed = self._parse_response(response, counters, cleaned_query)
+            if isinstance(parsed, ProviderFetchResult):
+                result = parsed
+                return result
+
+            articles, invalid, duplicates = parsed
+            if articles:
+                status = STATUS_SUCCESS
+            elif invalid:
+                status = STATUS_INVALID_RESPONSE
+            else:
+                status = STATUS_NO_RESULTS
+
+            self._gate.record_outcome(status)
+            result = self._result(
+                status,
+                started,
+                counters,
+                articles=articles,
+                http_status=200,
+                duplicates=duplicates,
+                error=(
+                    f"GDELT returned {invalid} record(s) that failed validation."
+                    if status == STATUS_INVALID_RESPONSE
+                    else None
+                ),
+            )
+            if status == STATUS_SUCCESS:
+                self._cache_result(cache_key, result)
+            return result
+        finally:
+            if is_leader and inflight is not None:
+                self._release_inflight(cache_key, inflight, result)
 
     # ------------------------------------------------------------------ helpers
 
@@ -640,6 +812,29 @@ class GdeltClient:
         with self._class_lock:
             self._query_cache[cache_key] = (time.time(), result)
 
+    def _acquire_inflight(self, cache_key: str) -> Tuple[Optional["_InFlightQuery"], bool]:
+        if self.min_interval_seconds <= 0.0 or not cache_key:
+            return None, False
+        with self._class_lock:
+            existing = self._in_flight.get(cache_key)
+            if existing is not None:
+                return existing, False
+            created = _InFlightQuery()
+            self._in_flight[cache_key] = created
+            return created, True
+
+    def _release_inflight(
+        self,
+        cache_key: str,
+        inflight: "_InFlightQuery",
+        result: Optional[ProviderFetchResult],
+    ) -> None:
+        inflight.result = result
+        inflight.event.set()
+        with self._class_lock:
+            if self._in_flight.get(cache_key) is inflight:
+                self._in_flight.pop(cache_key, None)
+
     def _parse_response(self, response: Any, counters: Dict[str, int], keyword: str) -> Any:
         """Returns ``(articles, invalid_count)`` or a finished failure result."""
         if transport.looks_like_html(response):
@@ -664,6 +859,23 @@ class GdeltClient:
                 http_status=200,
             )
         except ValueError:
+            body_text = str(getattr(response, "text", "") or "").lower()
+            if any(
+                token in body_text
+                for token in ("limit requests", "rate limit", "too many requests", "429")
+            ):
+                cooldown = self._gate.trip_progressive(reason="plain_text_rate_limit")
+                return self._result(
+                    STATUS_RATE_LIMITED,
+                    None,
+                    counters,
+                    error=(
+                        f"GDELT plain-text rate limit response. Circuit open for "
+                        f"{int(cooldown)}s; no further requests until the cooldown expires."
+                    ),
+                    http_status=429,
+                    cooldown=cooldown,
+                )
             self._gate.record_outcome(STATUS_INVALID_RESPONSE)
             return self._result(
                 STATUS_INVALID_RESPONSE,
@@ -789,6 +1001,16 @@ class GdeltClient:
             retry_after_seconds=retry_after,
             from_cache=from_cache,
         )
+
+
+class _InFlightQuery:
+    """Tracks an in-flight GDELT query so concurrent identical calls coalesce."""
+
+    __slots__ = ("event", "result")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.result: Optional[ProviderFetchResult] = None
 
 
 class _Refusal:

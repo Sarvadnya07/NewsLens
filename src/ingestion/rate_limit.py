@@ -124,16 +124,19 @@ class RateGate:
 
     # -- policy --------------------------------------------------------------
 
-    def _next_cooldown(self) -> float:
+    def _next_cooldown(self, consecutive_failures: Optional[int] = None) -> float:
         """Cooldown for the *next* trip: escalating, capped, with jitter.
 
         Escalation matters because a provider that keeps refusing us should be
         left alone for longer each time. The cap stops a long outage from
         parking the provider for hours after it recovers.
         """
-        base = self.cooldown_seconds * (
-            2 ** max(self._consecutive_failures - self.failure_threshold, 0)
+        failures = (
+            self._consecutive_failures
+            if consecutive_failures is None
+            else max(int(consecutive_failures), 0)
         )
+        base = self.cooldown_seconds * (2 ** max(failures - self.failure_threshold, 0))
         capped = min(base, self.max_cooldown_seconds) if self.max_cooldown_seconds else base
         # Deterministic ±10% jitter derived from provider id + tick, so parallel
         # processes do not all retry on the same second but tests stay stable.
@@ -211,10 +214,18 @@ class RateGate:
         """Records the outcome of one attempt and updates circuit state."""
         if self.store is not None:
             try:
+                persisted_failures = self._consecutive_failures
+                try:
+                    row = self.store.get_provider_runtime_state(self.provider_id) or {}
+                    persisted_failures = int(row.get("consecutive_failures") or 0)
+                except Exception:
+                    pass
+                next_failures = 0 if status in ANSWERED_STATUSES else persisted_failures + 1
+                self._consecutive_failures = next_failures
                 cooldown = (
                     min(max(retry_after, 0.0), self.max_cooldown_seconds)
                     if retry_after is not None
-                    else self._next_cooldown()
+                    else self._next_cooldown(next_failures)
                 )
                 self.store.record_provider_outcome(
                     provider_id=self.provider_id,
@@ -303,8 +314,42 @@ class RateGate:
             self._circuit_until = self._clock() + cooldown
             self._last_cooldown = cooldown
             self._probe_started_at = 0.0
-            self._consecutive_failures = max(self._consecutive_failures, 1)
+            self._consecutive_failures += 1
         logger.warning("Circuit opened for %s for %.0fs (%s)", self.provider_id, cooldown, reason)
+
+    def trip_progressive(
+        self,
+        retry_after: Optional[float] = None,
+        reason: str = "rate_limited",
+    ) -> float:
+        """Opens the circuit immediately using progressive exponential cooldown."""
+        if self.store is not None:
+            persisted_failures = self._consecutive_failures
+            try:
+                row = self.store.get_provider_runtime_state(self.provider_id) or {}
+                persisted_failures = int(row.get("consecutive_failures") or 0)
+            except Exception:
+                pass
+            next_failures = persisted_failures + 1
+            self._consecutive_failures = next_failures
+        else:
+            with self._lock:
+                next_failures = self._consecutive_failures + 1
+
+        if retry_after is not None:
+            cap = self.max_cooldown_seconds or float(retry_after)
+            cooldown = max(min(float(retry_after), cap), 0.0)
+        else:
+            base = self.cooldown_seconds * (2 ** max(next_failures - 1, 0))
+            tick = int(self._clock())
+            jitter_seed = (hash(self.provider_id) ^ tick) % 21 - 10
+            jittered = max(base * (1 + jitter_seed / 100.0), 0.0)
+            cooldown = (
+                min(jittered, self.max_cooldown_seconds) if self.max_cooldown_seconds else jittered
+            )
+
+        self.trip(cooldown, reason=reason)
+        return cooldown
 
     def is_open(self) -> bool:
         snap = self.snapshot()

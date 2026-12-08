@@ -68,16 +68,16 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------
     GDELT_ENABLED: bool = True
     # Minimum spacing between GDELT calls, enforced durably for every process
-    # sharing the database. GDELT enforces a strict 5.0s rate limit on its server;
-    # 6.0s provides a conservative, safe politeness margin against clock jitter.
-    GDELT_MIN_INTERVAL_SECONDS: float = 6.0
+    # sharing the database. 15.0s provides conservative production pacing
+    # above GDELT's 5.0s limit across ingestion and diagnostics.
+    GDELT_MIN_INTERVAL_SECONDS: float = 15.0
     GDELT_MAX_RETRIES: int = 3
     GDELT_BACKOFF_FACTOR: float = 2.0
-    # Cooldown applied after the failure threshold is reached.
-    GDELT_CIRCUIT_COOLDOWN_SECONDS: float = 30.0
-    # Hard ceiling on any cooldown, including one derived from Retry-After, so a
-    # hostile header can never park the provider for hours.
-    GDELT_MAX_COOLDOWN_SECONDS: float = 900.0
+    # Initial cooldown applied after rate-limit/failure threshold is reached.
+    GDELT_CIRCUIT_COOLDOWN_SECONDS: float = 60.0
+    # Hard ceiling on progressive cooldown (30 minutes).
+    GDELT_MAX_COOLDOWN_SECONDS: float = 1800.0
+    GDELT_QUERY_CACHE_TTL_SECONDS: float = 300.0
     # Consecutive failed attempts before the circuit opens.
     GDELT_FAILURE_THRESHOLD: int = 2
     GDELT_REQUEST_TIMEOUT: float = 25.0
