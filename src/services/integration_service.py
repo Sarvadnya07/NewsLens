@@ -67,95 +67,87 @@ class IntegrationManager:
         self.guardian = guardian or GuardianClient(db=self.db)
         self.factcheck = factcheck or GoogleFactCheckClient(db=self.db)
 
+    @staticmethod
+    def _compute_cooldown_remaining(runtime_state: Dict[str, Any]) -> float:
+        """Returns remaining open-circuit cooldown seconds, or 0.0 when closed/expired."""
+        if str(runtime_state.get("circuit_state") or "") != "open":
+            return 0.0
+        try:
+            until = datetime.fromisoformat(
+                str(runtime_state.get("circuit_until") or "").replace("Z", "+00:00")
+            )
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=timezone.utc)
+            return max((until - datetime.now(timezone.utc)).total_seconds(), 0.0)
+        except ValueError:
+            return 0.0
+
+    @staticmethod
+    def _resolve_status_label(
+        descriptor: ProviderDescriptor,
+        *,
+        configured: bool,
+        enabled: bool,
+        last_status: Optional[str],
+        evidence_is_fresh: bool,
+    ) -> str:
+        """Maps descriptor state and last telemetry status onto a canonical UI status badge."""
+        if not descriptor.is_active:
+            return (
+                "retired"
+                if "retired" in descriptor.category.lower() or "deccan" in descriptor.id
+                else "backlog"
+            )
+        if not enabled:
+            return "disabled"
+        if descriptor.requires_api_key and not configured:
+            return "not_configured"
+        if last_status == STATUS_SUCCESS:
+            return "operational" if evidence_is_fresh else "degraded"
+        if last_status == STATUS_RATE_LIMITED:
+            return "rate_limited"
+        if descriptor.requires_api_key and last_status == STATUS_AUTH_FAILED:
+            return "not_configured"
+        if last_status in (
+            STATUS_PROVIDER_UNAVAILABLE,
+            STATUS_TIMEOUT,
+            STATUS_INVALID_RESPONSE,
+            STATUS_FORBIDDEN,
+            STATUS_INVALID_REQUEST,
+        ):
+            return "provider_error"
+        return "configured_not_tested"
+
     def get_provider_status(self, provider_id: str) -> Optional[Dict[str, Any]]:
         """Returns comprehensive status telemetry for a single provider."""
         descriptor = PROVIDER_REGISTRY.get(provider_id)
         if not descriptor:
             return None
 
-        # Determine configured and enabled states
         configured, enabled = self._get_provider_state(descriptor)
-
-        # Retrieve database telemetry
         db_status = self.db.get_source_status(descriptor.name) or {}
-
-        # Canonical quota DTO (None when NewsLens manages no budget for this provider)
         quota = self._quota_shape(provider_id)
 
-        # A historical success must not keep a provider "operational" forever.
         last_evidence_at = db_status.get("last_attempt_at") or db_status.get("last_refresh_at")
         evidence_is_fresh = self._evidence_is_fresh(last_evidence_at)
 
-        # Durable pacing/circuit state (per provider, shared across processes).
-        runtime_state: Dict[str, Any] = {}
         try:
-            runtime_state = self.db.get_provider_runtime_state(descriptor.id) or {}
+            runtime_state: Dict[str, Any] = self.db.get_provider_runtime_state(descriptor.id) or {}
         except Exception:  # pragma: no cover - telemetry must not fail the endpoint
             runtime_state = {}
-        cooldown_remaining = 0.0
-        if str(runtime_state.get("circuit_state") or "") == "open":
-            try:
-                until = datetime.fromisoformat(
-                    str(runtime_state.get("circuit_until") or "").replace("Z", "+00:00")
-                )
-                if until.tzinfo is None:
-                    until = until.replace(tzinfo=timezone.utc)
-                cooldown_remaining = max((until - datetime.now(timezone.utc)).total_seconds(), 0.0)
-            except ValueError:
-                cooldown_remaining = 0.0
+        cooldown_remaining = self._compute_cooldown_remaining(runtime_state)
 
-        # Status badge logic
-        status_label = "not_configured"
         last_status: Optional[str] = None
-        if not descriptor.is_active:
-            status_label = (
-                "retired"
-                if "retired" in descriptor.category.lower() or "deccan" in descriptor.id
-                else "backlog"
-            )
-        elif not enabled:
-            status_label = "disabled"
-        elif not configured and descriptor.requires_api_key:
-            status_label = "not_configured"
-        elif descriptor.requires_api_key and configured:
-            # Check if live authenticated test succeeded
+        if descriptor.is_active and enabled and (configured or not descriptor.requires_api_key):
             last_status = db_status.get("last_attempt_status") or db_status.get("status")
-            if last_status == STATUS_SUCCESS:
-                status_label = "operational" if evidence_is_fresh else "degraded"
-            elif last_status == STATUS_RATE_LIMITED:
-                status_label = "rate_limited"
-            elif last_status == STATUS_AUTH_FAILED:
-                # The key exists but the provider rejected it: actionable, and
-                # different from a provider outage.
-                status_label = "not_configured"
-            elif last_status in (
-                STATUS_PROVIDER_UNAVAILABLE,
-                STATUS_TIMEOUT,
-                STATUS_INVALID_RESPONSE,
-                STATUS_FORBIDDEN,
-                STATUS_INVALID_REQUEST,
-            ):
-                status_label = "provider_error"
-            else:
-                status_label = "configured_not_tested"
-        else:
-            # Open/no-key feeds (RSS and GDELT)
-            last_status = db_status.get("last_attempt_status") or db_status.get("status")
-            if last_status == STATUS_SUCCESS:
-                status_label = "operational" if evidence_is_fresh else "degraded"
-            elif last_status == STATUS_RATE_LIMITED:
-                status_label = "rate_limited"
-            elif last_status in (
-                STATUS_PROVIDER_UNAVAILABLE,
-                STATUS_TIMEOUT,
-                STATUS_INVALID_RESPONSE,
-                STATUS_FORBIDDEN,
-                STATUS_INVALID_REQUEST,
-            ):
-                status_label = "provider_error"
-            else:
-                # No attempt evidence: being reachable by design is not proof of health.
-                status_label = "configured_not_tested"
+
+        status_label = self._resolve_status_label(
+            descriptor,
+            configured=configured,
+            enabled=enabled,
+            last_status=last_status,
+            evidence_is_fresh=evidence_is_fresh,
+        )
 
         return {
             "id": descriptor.id,
@@ -412,6 +404,44 @@ class IntegrationManager:
             "latency_ms": diag.get("latency_ms"),
         }
 
+    def _persist_fetch_refresh(
+        self,
+        descriptor: ProviderDescriptor,
+        provider_id: str,
+        fetch_res: Any,
+        *,
+        source_type: str,
+        is_active: int,
+        used_profile: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Persists fetched articles and source telemetry, then formats the API refresh dict."""
+        inserted = self.db.upsert_articles(fetch_res.articles) if fetch_res.articles else 0
+        if hasattr(fetch_res, "new_items_inserted"):
+            fetch_res.new_items_inserted = inserted
+        self.db.record_source_status(
+            source_name=descriptor.name,
+            source_type=source_type,
+            status=fetch_res.status,
+            items_fetched=fetch_res.items_count,
+            error_message=fetch_res.error_message,
+            http_status=fetch_res.http_status,
+            latency_ms=fetch_res.duration_ms,
+            new_items_inserted=inserted,
+            is_active=is_active,
+        )
+        result: Dict[str, Any] = {
+            "provider_id": provider_id,
+            "success": fetch_res.status == STATUS_SUCCESS,
+            "status": fetch_res.status,
+            "items_fetched": fetch_res.items_count,
+            "new_stored": inserted,
+            "duration_ms": fetch_res.duration_ms,
+            "error_message": fetch_res.error_message,
+        }
+        if used_profile is not None:
+            result["profile"] = used_profile
+        return result
+
     def refresh_provider(
         self,
         provider_id: str,
@@ -435,96 +465,54 @@ class IntegrationManager:
 
         start = time.perf_counter()
 
-        if provider_id == CANONICAL_NEWSDATA_ID:
+        def _refresh_newsdata() -> Dict[str, Any]:
             used_prof = profile or "india_publishers"
-            fetch_res = self.newsdata.fetch_profile(
-                profile=used_prof, query=query, max_pages=max_pages
-            )
-            inserted = self.db.upsert_articles(fetch_res.articles) if fetch_res.articles else 0
-            fetch_res.new_items_inserted = inserted
-            self.db.record_source_status(
-                source_name=descriptor.name,
+            res = self.newsdata.fetch_profile(profile=used_prof, query=query, max_pages=max_pages)
+            return self._persist_fetch_refresh(
+                descriptor,
+                provider_id,
+                res,
                 source_type="newsdata",
-                status=fetch_res.status,
-                items_fetched=fetch_res.items_count,
-                error_message=fetch_res.error_message,
-                http_status=fetch_res.http_status,
-                latency_ms=fetch_res.duration_ms,
-                new_items_inserted=inserted,
                 is_active=1 if self.newsdata.is_configured else 0,
+                used_profile=used_prof,
             )
-            return {
-                "provider_id": provider_id,
-                "profile": used_prof,
-                "success": fetch_res.status == STATUS_SUCCESS,
-                "status": fetch_res.status,
-                "items_fetched": fetch_res.items_count,
-                "new_stored": inserted,
-                "duration_ms": fetch_res.duration_ms,
-                "error_message": fetch_res.error_message,
-            }
 
-        elif provider_id == CANONICAL_CURRENTS_ID:
+        def _refresh_currents() -> Dict[str, Any]:
             used_prof = profile or "currents_india"
-            fetch_res = self.currents.fetch_profile(
-                profile=used_prof, query=query, max_pages=max_pages
-            )
-            inserted = self.db.upsert_articles(fetch_res.articles) if fetch_res.articles else 0
-            fetch_res.new_items_inserted = inserted
-            self.db.record_source_status(
-                source_name=descriptor.name,
+            res = self.currents.fetch_profile(profile=used_prof, query=query, max_pages=max_pages)
+            return self._persist_fetch_refresh(
+                descriptor,
+                provider_id,
+                res,
                 source_type="currents",
-                status=fetch_res.status,
-                items_fetched=fetch_res.items_count,
-                error_message=fetch_res.error_message,
-                http_status=fetch_res.http_status,
-                latency_ms=fetch_res.duration_ms,
-                new_items_inserted=inserted,
                 is_active=1 if self.currents.is_configured else 0,
+                used_profile=used_prof,
             )
-            return {
-                "provider_id": provider_id,
-                "profile": used_prof,
-                "success": fetch_res.status == STATUS_SUCCESS,
-                "status": fetch_res.status,
-                "items_fetched": fetch_res.items_count,
-                "new_stored": inserted,
-                "duration_ms": fetch_res.duration_ms,
-                "error_message": fetch_res.error_message,
-            }
 
-        elif provider_id == CANONICAL_GUARDIAN_ID:
+        def _refresh_guardian() -> Dict[str, Any]:
             used_prof = profile or "india_coverage"
-            fetch_res = self.guardian.fetch_profile(
-                profile=used_prof, query=query, max_pages=max_pages
-            )
-            inserted = self.db.upsert_articles(fetch_res.articles) if fetch_res.articles else 0
-            fetch_res.new_items_inserted = inserted
-            self.db.record_source_status(
-                source_name=descriptor.name,
+            res = self.guardian.fetch_profile(profile=used_prof, query=query, max_pages=max_pages)
+            return self._persist_fetch_refresh(
+                descriptor,
+                provider_id,
+                res,
                 source_type="guardian",
-                status=fetch_res.status,
-                items_fetched=fetch_res.items_count,
-                error_message=fetch_res.error_message,
-                http_status=fetch_res.http_status,
-                latency_ms=fetch_res.duration_ms,
-                new_items_inserted=inserted,
                 is_active=1 if self.guardian.is_configured else 0,
+                used_profile=used_prof,
             )
-            return {
-                "provider_id": provider_id,
-                "profile": used_prof,
-                "success": fetch_res.status == STATUS_SUCCESS,
-                "status": fetch_res.status,
-                "items_fetched": fetch_res.items_count,
-                "new_stored": inserted,
-                "duration_ms": fetch_res.duration_ms,
-                "error_message": fetch_res.error_message,
-            }
 
-        elif provider_id == CANONICAL_FACTCHECK_ID:
-            q = query or "India"
-            claims = self.factcheck.search_claims(query=q)
+        def _refresh_gdelt() -> Dict[str, Any]:
+            res = self.gdelt.fetch_articles(keyword=query or "India", max_records=25)
+            return self._persist_fetch_refresh(
+                descriptor,
+                provider_id,
+                res,
+                source_type="gdelt",
+                is_active=1,
+            )
+
+        def _refresh_factcheck() -> Dict[str, Any]:
+            claims = self.factcheck.search_claims(query=query or "India")
             dur = (time.perf_counter() - start) * 1000
             self.db.record_source_status(
                 source_name=descriptor.name,
@@ -544,53 +532,26 @@ class IntegrationManager:
                 "duration_ms": dur,
             }
 
-        elif provider_id == CANONICAL_GDELT_ID:
-            fetch_res = self.gdelt.fetch_articles(keyword=query or "India", max_records=25)
-            inserted = self.db.upsert_articles(fetch_res.articles) if fetch_res.articles else 0
-            self.db.record_source_status(
-                source_name=descriptor.name,
-                source_type="gdelt",
-                status=fetch_res.status,
-                items_fetched=fetch_res.items_count,
-                error_message=fetch_res.error_message,
-                http_status=fetch_res.http_status,
-                latency_ms=fetch_res.duration_ms,
-                new_items_inserted=inserted,
-                is_active=1,
-            )
-            return {
-                "provider_id": provider_id,
-                "success": fetch_res.status == STATUS_SUCCESS,
-                "status": fetch_res.status,
-                "items_fetched": fetch_res.items_count,
-                "new_stored": inserted,
-                "duration_ms": fetch_res.duration_ms,
-                "error_message": fetch_res.error_message,
-            }
+        handlers = {
+            CANONICAL_NEWSDATA_ID: _refresh_newsdata,
+            CANONICAL_CURRENTS_ID: _refresh_currents,
+            CANONICAL_GUARDIAN_ID: _refresh_guardian,
+            CANONICAL_GDELT_ID: _refresh_gdelt,
+            CANONICAL_FACTCHECK_ID: _refresh_factcheck,
+        }
+        handler = handlers.get(provider_id)
+        if handler is not None:
+            return handler()
 
-        elif descriptor.source_type == "rss":
-            fetch_res = self.rss.fetch_feed_result(descriptor.name, descriptor.endpoint_url)
-            inserted = self.db.upsert_articles(fetch_res.articles) if fetch_res.articles else 0
-            self.db.record_source_status(
-                source_name=descriptor.name,
+        if descriptor.source_type == "rss":
+            res = self.rss.fetch_feed_result(descriptor.name, descriptor.endpoint_url)
+            return self._persist_fetch_refresh(
+                descriptor,
+                provider_id,
+                res,
                 source_type="rss",
-                status=fetch_res.status,
-                items_fetched=fetch_res.items_count,
-                error_message=fetch_res.error_message,
-                http_status=fetch_res.http_status,
-                latency_ms=fetch_res.duration_ms,
-                new_items_inserted=inserted,
                 is_active=1,
             )
-            return {
-                "provider_id": provider_id,
-                "success": fetch_res.status == STATUS_SUCCESS,
-                "status": fetch_res.status,
-                "items_fetched": fetch_res.items_count,
-                "new_stored": inserted,
-                "duration_ms": fetch_res.duration_ms,
-                "error_message": fetch_res.error_message,
-            }
 
         return {
             "provider_id": provider_id,

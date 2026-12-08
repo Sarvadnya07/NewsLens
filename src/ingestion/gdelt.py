@@ -269,6 +269,187 @@ class GdeltClient:
         )
         return result.articles
 
+    def _get_with_retries(
+        self,
+        params: Dict[str, Any],
+        started: float,
+        counters: Dict[str, int],
+    ) -> tuple[Any, Optional[ProviderFetchResult], Optional[float]]:
+        """Executes bounded GDELT HTTP GET with Retry-After and backoff handling."""
+        max_attempts = self.max_retries + 1
+        response: Any = None
+        last_status = STATUS_PROVIDER_UNAVAILABLE
+        last_error = "GDELT request failed."
+        last_retry_after: Optional[float] = None
+
+        for attempt in range(max_attempts):
+            gate_decision = self._wait_for_slot()
+            if gate_decision is not None:
+                return (
+                    None,
+                    self._result(
+                        STATUS_RATE_LIMITED,
+                        started,
+                        counters,
+                        error=gate_decision.message,
+                        http_status=429,
+                        cooldown=gate_decision.remaining,
+                    ),
+                    last_retry_after,
+                )
+
+            counters["requests"] += 1
+            try:
+                response = transport.get(
+                    GDELT_DOC_ENDPOINT,
+                    params=params,
+                    headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
+                    timeout=transport.timeout_tuple(10.0, self.request_timeout),
+                )
+            except Exception as exc:
+                is_timeout = isinstance(exc, requests.exceptions.Timeout)
+                last_status = STATUS_TIMEOUT if is_timeout else STATUS_PROVIDER_UNAVAILABLE
+                last_error = (
+                    "GDELT connection timed out." if is_timeout else "GDELT endpoint unreachable."
+                )
+                if attempt + 1 < max_attempts:
+                    counters["retries"] += 1
+                    delay = self._backoff(attempt)
+                    logger.warning(
+                        "GDELT attempt %d/%d failed (%s); retrying in %.2fs",
+                        attempt + 1,
+                        max_attempts,
+                        type(exc).__name__,
+                        delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                self._gate.record_outcome(last_status)
+                return (
+                    None,
+                    self._result(last_status, started, counters, error=last_error),
+                    last_retry_after,
+                )
+
+            code = int(getattr(response, "status_code", 0) or 0)
+            if code == 200:
+                return response, None, last_retry_after
+
+            failure, retry_after = self._classify_non_200_response(
+                response, code, attempt, max_attempts, started, counters
+            )
+            if retry_after is not None:
+                last_retry_after = retry_after
+            if failure is not None:
+                return None, failure, last_retry_after
+            last_status = STATUS_PROVIDER_UNAVAILABLE
+            last_error = f"GDELT server error (HTTP {code})."
+
+        return (
+            None,
+            self._result(
+                STATUS_PROVIDER_UNAVAILABLE,
+                started,
+                counters,
+                error=last_error,
+                retry_after=last_retry_after,
+            ),
+            last_retry_after,
+        )
+
+    def _classify_non_200_response(
+        self,
+        response: Any,
+        code: int,
+        attempt: int,
+        max_attempts: int,
+        started: float,
+        counters: Dict[str, int],
+    ) -> tuple[Optional[ProviderFetchResult], Optional[float]]:
+        """Handles non-200 GDELT responses; returns (failure_result, retry_after)."""
+        if code == 429:
+            retry_after = transport.parse_retry_after(
+                transport.header_value(response, "Retry-After")
+            )
+            logger.warning(
+                "GDELT returned 429 (attempt %d/%d, retry_after=%s)",
+                attempt + 1,
+                max_attempts,
+                retry_after,
+            )
+            if (
+                retry_after is not None
+                and retry_after <= self.max_cooldown_seconds
+                and attempt + 1 < max_attempts
+            ):
+                counters["retries"] += 1
+                time.sleep(min(retry_after, self.max_cooldown_seconds) + random.uniform(0, 0.25))
+                return None, retry_after
+            cooldown = min(
+                retry_after if retry_after is not None else self.circuit_cooldown_seconds,
+                self.max_cooldown_seconds,
+            )
+            self._gate.trip(cooldown)
+            return (
+                self._result(
+                    STATUS_RATE_LIMITED,
+                    started,
+                    counters,
+                    error=(
+                        f"GDELT rate limit exceeded (HTTP 429). Circuit open for "
+                        f"{int(cooldown)}s; no further requests until the cooldown expires."
+                    ),
+                    http_status=429,
+                    cooldown=cooldown,
+                    retry_after=retry_after,
+                ),
+                retry_after,
+            )
+
+        if code in _RETRYABLE_STATUS_CODES:
+            if attempt + 1 < max_attempts:
+                counters["retries"] += 1
+                delay = self._backoff(attempt)
+                logger.warning("GDELT HTTP %d; retrying in %.2fs", code, delay)
+                time.sleep(delay)
+                return None, None
+            self._gate.record_outcome(STATUS_PROVIDER_UNAVAILABLE)
+            return (
+                self._result(
+                    STATUS_PROVIDER_UNAVAILABLE,
+                    started,
+                    counters,
+                    error=f"GDELT server error (HTTP {code}).",
+                    http_status=code,
+                ),
+                None,
+            )
+
+        if code in (401, 403):
+            self._gate.record_outcome(STATUS_PROVIDER_UNAVAILABLE)
+            return (
+                self._result(
+                    STATUS_PROVIDER_UNAVAILABLE,
+                    started,
+                    counters,
+                    error=f"GDELT refused the request (HTTP {code}).",
+                    http_status=code,
+                ),
+                None,
+            )
+
+        self._gate.record_outcome(STATUS_INVALID_REQUEST)
+        return (
+            self._result(
+                STATUS_INVALID_REQUEST,
+                started,
+                counters,
+                error=f"GDELT rejected the request (HTTP {code}).",
+                http_status=code,
+            ),
+            None,
+        )
+
     def fetch_articles(
         self,
         keyword: str,
@@ -329,138 +510,9 @@ class GdeltClient:
                 from_cache=True,
             )
 
-        max_attempts = self.max_retries + 1
-        response: Any = None
-        last_status = STATUS_PROVIDER_UNAVAILABLE
-        last_error = "GDELT request failed."
-        retry_after: Optional[float] = None
-
-        for attempt in range(max_attempts):
-            gate_decision = self._wait_for_slot()
-            if gate_decision is not None:
-                # Refused by our own gate: no upstream request, no retry.
-                return self._result(
-                    STATUS_RATE_LIMITED,
-                    started,
-                    counters,
-                    error=gate_decision.message,
-                    http_status=429,
-                    cooldown=gate_decision.remaining,
-                )
-
-            counters["requests"] += 1
-            try:
-                response = transport.get(
-                    GDELT_DOC_ENDPOINT,
-                    params=params,
-                    headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
-                    timeout=transport.timeout_tuple(10.0, self.request_timeout),
-                )
-            except Exception as exc:  # requests exceptions, incl. timeouts
-                is_timeout = isinstance(exc, requests.exceptions.Timeout)
-                last_status = STATUS_TIMEOUT if is_timeout else STATUS_PROVIDER_UNAVAILABLE
-                last_error = (
-                    "GDELT connection timed out." if is_timeout else "GDELT endpoint unreachable."
-                )
-                if attempt + 1 < max_attempts:
-                    counters["retries"] += 1
-                    delay = self._backoff(attempt)
-                    logger.warning(
-                        "GDELT attempt %d/%d failed (%s); retrying in %.2fs",
-                        attempt + 1,
-                        max_attempts,
-                        type(exc).__name__,
-                        delay,
-                    )
-                    time.sleep(delay)
-                    continue
-                self._gate.record_outcome(last_status)
-                return self._result(last_status, started, counters, error=last_error)
-
-            code = int(getattr(response, "status_code", 0) or 0)
-
-            if code == 429:
-                retry_after = transport.parse_retry_after(
-                    transport.header_value(response, "Retry-After")
-                )
-                logger.warning(
-                    "GDELT returned 429 (attempt %d/%d, retry_after=%s)",
-                    attempt + 1,
-                    max_attempts,
-                    retry_after,
-                )
-                # Only retry when the provider told us how long to wait. GDELT
-                # normally omits Retry-After; retrying then is what causes the
-                # request amplification this module exists to prevent.
-                if (
-                    retry_after is not None
-                    and retry_after <= self.max_cooldown_seconds
-                    and attempt + 1 < max_attempts
-                ):
-                    counters["retries"] += 1
-                    time.sleep(
-                        min(retry_after, self.max_cooldown_seconds) + random.uniform(0, 0.25)
-                    )
-                    continue
-
-                cooldown = min(
-                    retry_after if retry_after is not None else self.circuit_cooldown_seconds,
-                    self.max_cooldown_seconds,
-                )
-                self._gate.trip(cooldown)
-                return self._result(
-                    STATUS_RATE_LIMITED,
-                    started,
-                    counters,
-                    error=(
-                        f"GDELT rate limit exceeded (HTTP 429). Circuit open for "
-                        f"{int(cooldown)}s; no further requests until the cooldown expires."
-                    ),
-                    http_status=429,
-                    cooldown=cooldown,
-                    retry_after=retry_after,
-                )
-
-            if code in _RETRYABLE_STATUS_CODES:
-                last_status = STATUS_PROVIDER_UNAVAILABLE
-                last_error = f"GDELT server error (HTTP {code})."
-                if attempt + 1 < max_attempts:
-                    counters["retries"] += 1
-                    delay = self._backoff(attempt)
-                    logger.warning("GDELT HTTP %d; retrying in %.2fs", code, delay)
-                    time.sleep(delay)
-                    continue
-                self._gate.record_outcome(last_status)
-                return self._result(
-                    last_status, started, counters, error=last_error, http_status=code
-                )
-
-            if code in (401, 403):
-                # GDELT needs no credentials; a 401/403 means our egress was
-                # refused. Retrying cannot fix that.
-                self._gate.record_outcome(STATUS_PROVIDER_UNAVAILABLE)
-                return self._result(
-                    STATUS_PROVIDER_UNAVAILABLE,
-                    started,
-                    counters,
-                    error=f"GDELT refused the request (HTTP {code}).",
-                    http_status=code,
-                )
-
-            if code != 200:
-                self._gate.record_outcome(STATUS_INVALID_REQUEST)
-                return self._result(
-                    STATUS_INVALID_REQUEST,
-                    started,
-                    counters,
-                    error=f"GDELT rejected the request (HTTP {code}).",
-                    http_status=code,
-                )
-
-            break
-
-        if response is None:  # pragma: no cover - defensive
-            return self._result(STATUS_PROVIDER_UNAVAILABLE, started, counters, error=last_error)
+        response, failure_result, retry_after = self._get_with_retries(params, started, counters)
+        if failure_result is not None:
+            return failure_result
 
         parsed = self._parse_response(response, counters, cleaned_query)
         if isinstance(parsed, ProviderFetchResult):

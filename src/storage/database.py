@@ -158,106 +158,108 @@ class DatabaseManager:
             logger.warning("Database readiness probe failed: %s", exc)
             return False
 
+    _PROVIDER_ID_MAP = {
+        "newsdata": "newsdata_io",
+        "gdelt": "gdelt_doc_api",
+        "currents": "currents",
+        "guardian": "guardian_open_platform",
+    }
+
+    @classmethod
+    def _article_insert_params(
+        cls, article: NormalizedArticle
+    ) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+        """Builds SQL parameter tuples for ``articles`` and ``article_discoveries`` upserts."""
+        raw_meta_json = json.dumps(article.raw_metadata or {})
+        origin_val = (
+            article.origin
+            if article.origin in ("rss", "gdelt", "newsdata", "manual", "unknown")
+            else (
+                article.source_type
+                if article.source_type in ("rss", "gdelt", "newsdata", "manual")
+                else "unknown"
+            )
+        )
+        article_params = (
+            article.id,
+            article.title.strip() or "Untitled",
+            article.url or "",
+            article.publisher.strip() or "Unknown",
+            article.published_at or "",
+            article.ingested_at,
+            article.source_type,
+            article.summary or "",
+            article.language or "en",
+            article.country or "IN",
+            article.query or "",
+            raw_meta_json,
+            origin_val,
+        )
+        if article.source_type == "rss":
+            prov_id = str(article.raw_metadata.get("feed_id", "rss_syndicate"))
+        else:
+            prov_id = cls._PROVIDER_ID_MAP.get(article.source_type, "manual_submission")
+        prof = str(article.raw_metadata.get("discovery_profile", "default"))
+        p_art_id = str(article.raw_metadata.get("article_id") or "")
+        discovery_params = (
+            article.id,
+            prov_id,
+            p_art_id,
+            prof,
+            datetime.now(timezone.utc).isoformat(),
+            raw_meta_json,
+        )
+        return article_params, discovery_params
+
+    @classmethod
+    def _insert_article_row(cls, cursor: sqlite3.Cursor, article: NormalizedArticle) -> bool:
+        """Upserts one article and its discovery record using an open cursor; returns True if inserted."""
+        cursor.execute("SELECT id FROM articles WHERE id = ?", (article.id,))
+        exists = cursor.fetchone() is not None
+        article_params, discovery_params = cls._article_insert_params(article)
+        cursor.execute(
+            """
+            INSERT INTO articles (
+                id, title, url, publisher, published_at, ingested_at,
+                source_type, summary, language, country, query, raw_metadata, origin
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                title=excluded.title,
+                url=excluded.url,
+                publisher=excluded.publisher,
+                published_at=excluded.published_at,
+                summary=excluded.summary,
+                query=excluded.query,
+                raw_metadata=excluded.raw_metadata,
+                origin=excluded.origin
+            """,
+            article_params,
+        )
+        cursor.execute(
+            """
+            INSERT INTO article_discoveries (
+                article_id, provider_id, provider_article_id, discovery_profile, discovered_at, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(article_id, provider_id, discovery_profile) DO UPDATE SET
+                provider_article_id = COALESCE(NULLIF(excluded.provider_article_id, ''), article_discoveries.provider_article_id),
+                metadata_json = excluded.metadata_json
+            """,
+            discovery_params,
+        )
+        return not exists
+
     def upsert_article(self, article: NormalizedArticle) -> bool:
         """Inserts or updates a normalized article.
 
         Returns True if a new row was inserted, False if an existing row was updated.
         """
-        raw_meta_json = json.dumps(article.raw_metadata or {})
         max_attempts = 3
         for attempt in range(max_attempts):
             try:
                 with self._connect() as conn:
-                    cursor = conn.cursor()
-                    # Check if row exists to accurately return inserted vs updated
-                    cursor.execute("SELECT id FROM articles WHERE id = ?", (article.id,))
-                    exists = cursor.fetchone() is not None
-
-                    origin_val = (
-                        article.origin
-                        if article.origin in ("rss", "gdelt", "newsdata", "manual", "unknown")
-                        else (
-                            article.source_type
-                            if article.source_type in ("rss", "gdelt", "newsdata", "manual")
-                            else "unknown"
-                        )
-                    )
-                    cursor.execute(
-                        """
-                        INSERT INTO articles (
-                            id, title, url, publisher, published_at, ingested_at,
-                            source_type, summary, language, country, query, raw_metadata, origin
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(id) DO UPDATE SET
-                            title=excluded.title,
-                            url=excluded.url,
-                            publisher=excluded.publisher,
-                            published_at=excluded.published_at,
-                            summary=excluded.summary,
-                            query=excluded.query,
-                            raw_metadata=excluded.raw_metadata,
-                            origin=excluded.origin
-                        """,
-                        (
-                            article.id,
-                            article.title.strip() or "Untitled",
-                            article.url or "",
-                            article.publisher.strip() or "Unknown",
-                            article.published_at or "",
-                            article.ingested_at,
-                            article.source_type,
-                            article.summary or "",
-                            article.language or "en",
-                            article.country or "IN",
-                            article.query or "",
-                            raw_meta_json,
-                            origin_val,
-                        ),
-                    )
-                    # Additive provenance tracking
-                    prov_id = (
-                        "newsdata_io"
-                        if article.source_type == "newsdata"
-                        else (
-                            "gdelt_doc_api"
-                            if article.source_type == "gdelt"
-                            else (
-                                "currents"
-                                if article.source_type == "currents"
-                                else (
-                                    "guardian_open_platform"
-                                    if article.source_type == "guardian"
-                                    else (
-                                        str(article.raw_metadata.get("feed_id", "rss_syndicate"))
-                                        if article.source_type == "rss"
-                                        else "manual_submission"
-                                    )
-                                )
-                            )
-                        )
-                    )
-                    prof = str(article.raw_metadata.get("discovery_profile", "default"))
-                    p_art_id = str(article.raw_metadata.get("article_id") or "")
-                    cursor.execute(
-                        """
-                        INSERT INTO article_discoveries (
-                            article_id, provider_id, provider_article_id, discovery_profile, discovered_at, metadata_json
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(article_id, provider_id, discovery_profile) DO UPDATE SET
-                            provider_article_id = COALESCE(NULLIF(excluded.provider_article_id, ''), article_discoveries.provider_article_id),
-                            metadata_json = excluded.metadata_json
-                        """,
-                        (
-                            article.id,
-                            prov_id,
-                            p_art_id,
-                            prof,
-                            datetime.now(timezone.utc).isoformat(),
-                            raw_meta_json,
-                        ),
-                    )
+                    inserted = self._insert_article_row(conn.cursor(), article)
                     conn.commit()
-                    return not exists
+                    return inserted
             except sqlite3.OperationalError as e:
                 if "locked" in str(e).lower() or "busy" in str(e).lower():
                     if attempt < max_attempts - 1:
@@ -295,96 +297,7 @@ class DatabaseManager:
                 with self._connect() as conn:
                     cursor = conn.cursor()
                     for article in articles:
-                        cursor.execute("SELECT id FROM articles WHERE id = ?", (article.id,))
-                        exists = cursor.fetchone() is not None
-
-                        raw_meta_json = json.dumps(article.raw_metadata or {})
-                        origin_val = (
-                            article.origin
-                            if article.origin in ("rss", "gdelt", "newsdata", "manual", "unknown")
-                            else (
-                                article.source_type
-                                if article.source_type in ("rss", "gdelt", "newsdata", "manual")
-                                else "unknown"
-                            )
-                        )
-                        cursor.execute(
-                            """
-                            INSERT INTO articles (
-                                id, title, url, publisher, published_at, ingested_at,
-                                source_type, summary, language, country, query, raw_metadata, origin
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            ON CONFLICT(id) DO UPDATE SET
-                                title=excluded.title,
-                                url=excluded.url,
-                                publisher=excluded.publisher,
-                                published_at=excluded.published_at,
-                                summary=excluded.summary,
-                                query=excluded.query,
-                                raw_metadata=excluded.raw_metadata,
-                                origin=excluded.origin
-                            """,
-                            (
-                                article.id,
-                                article.title.strip() or "Untitled",
-                                article.url or "",
-                                article.publisher.strip() or "Unknown",
-                                article.published_at or "",
-                                article.ingested_at,
-                                article.source_type,
-                                article.summary or "",
-                                article.language or "en",
-                                article.country or "IN",
-                                article.query or "",
-                                raw_meta_json,
-                                origin_val,
-                            ),
-                        )
-                        # Additive provenance tracking
-                        prov_id = (
-                            "newsdata_io"
-                            if article.source_type == "newsdata"
-                            else (
-                                "gdelt_doc_api"
-                                if article.source_type == "gdelt"
-                                else (
-                                    "currents"
-                                    if article.source_type == "currents"
-                                    else (
-                                        "guardian_open_platform"
-                                        if article.source_type == "guardian"
-                                        else (
-                                            str(
-                                                article.raw_metadata.get("feed_id", "rss_syndicate")
-                                            )
-                                            if article.source_type == "rss"
-                                            else "manual_submission"
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                        prof = str(article.raw_metadata.get("discovery_profile", "default"))
-                        p_art_id = str(article.raw_metadata.get("article_id") or "")
-                        cursor.execute(
-                            """
-                            INSERT INTO article_discoveries (
-                                article_id, provider_id, provider_article_id, discovery_profile, discovered_at, metadata_json
-                            ) VALUES (?, ?, ?, ?, ?, ?)
-                            ON CONFLICT(article_id, provider_id, discovery_profile) DO UPDATE SET
-                                provider_article_id = COALESCE(NULLIF(excluded.provider_article_id, ''), article_discoveries.provider_article_id),
-                                metadata_json = excluded.metadata_json
-                            """,
-                            (
-                                article.id,
-                                prov_id,
-                                p_art_id,
-                                prof,
-                                datetime.now(timezone.utc).isoformat(),
-                                raw_meta_json,
-                            ),
-                        )
-                        if not exists:
+                        if self._insert_article_row(cursor, article):
                             inserted_count += 1
                     for status_row in status_rows or ():
                         payload = dict(status_row)

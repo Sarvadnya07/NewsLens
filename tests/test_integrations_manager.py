@@ -361,23 +361,28 @@ def test_api_quota_endpoint():
 
 def test_api_secrets_never_exposed():
     """Security audit test: verifies that configured or raw API keys never appear in REST responses."""
+    import secrets
+
+    nd_key = f"test-only-nd-{secrets.token_hex(8)}"
+    curr_key = f"test-only-curr-{secrets.token_hex(8)}"
+    guard_key = f"test-only-guard-{secrets.token_hex(8)}"
     client = TestClient(app)
     with (
-        patch("backend.config.settings.NEWSDATA_API_KEY", "super_secret_key_12345"),
-        patch("backend.config.settings.CURRENTS_API_KEY", "curr_secret_key_67890"),
-        patch("backend.config.settings.GUARDIAN_API_KEY", "guard_secret_key_99999"),
+        patch("backend.config.settings.NEWSDATA_API_KEY", nd_key),
+        patch("backend.config.settings.CURRENTS_API_KEY", curr_key),
+        patch("backend.config.settings.GUARDIAN_API_KEY", guard_key),
     ):
         resp = client.get("/api/v1/integrations")
         assert resp.status_code == 200
         text = resp.text
-        assert "super_secret_key_12345" not in text
-        assert "curr_secret_key_67890" not in text
-        assert "guard_secret_key_99999" not in text
+        assert nd_key not in text
+        assert curr_key not in text
+        assert guard_key not in text
 
         # Test single provider
         r2 = client.get("/api/v1/integrations/guardian_open_platform")
         assert r2.status_code == 200
-        assert "guard_secret_key_99999" not in r2.text
+        assert guard_key not in r2.text
 
 
 def test_api_admin_auth_in_production():

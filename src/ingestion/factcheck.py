@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from src.config import sanitize_text, settings
+from src.ingestion.provider_http import classify_probe_exception, classify_probe_http_failure
 from src.models import FactCheckClaimRecord
 from src.storage.database import DatabaseManager
 
@@ -84,46 +85,20 @@ class GoogleFactCheckClient:
                     "http_status": 200,
                     "latency_ms": duration_ms,
                 }
-            elif resp.status_code in (400, 403):
-                return {
-                    "success": False,
-                    "status": "authentication_failed",
-                    "message": "Invalid Google Cloud API key or Fact Check Tools API not enabled.",
-                    "http_status": resp.status_code,
-                    "latency_ms": duration_ms,
-                }
-            elif resp.status_code == 429:
-                return {
-                    "success": False,
-                    "status": "rate_limited",
-                    "message": "Google Fact Check Tools API quota exceeded.",
-                    "http_status": 429,
-                    "latency_ms": duration_ms,
-                }
-            else:
-                return {
-                    "success": False,
-                    "status": "provider_unavailable",
-                    "message": f"Google Fact Check API error (HTTP {resp.status_code}).",
-                    "http_status": resp.status_code,
-                    "latency_ms": duration_ms,
-                }
-        except requests.exceptions.Timeout:
-            return {
-                "success": False,
-                "status": "timeout",
-                "message": "Connection to Google Fact Check Tools API timed out.",
-                "http_status": None,
-                "latency_ms": (time.perf_counter() - start) * 1000,
-            }
+            return classify_probe_http_failure(
+                resp.status_code,
+                duration_ms,
+                auth_codes=(400, 403),
+                auth_message="Invalid Google Cloud API key or Fact Check Tools API not enabled.",
+                rate_limit_message="Google Fact Check Tools API quota exceeded.",
+                unavailable_prefix="Google Fact Check API error",
+            )
         except Exception as exc:
-            return {
-                "success": False,
-                "status": "error",
-                "message": sanitize_text(str(exc)),
-                "http_status": None,
-                "latency_ms": (time.perf_counter() - start) * 1000,
-            }
+            return classify_probe_exception(
+                exc,
+                start,
+                timeout_message="Connection to Google Fact Check Tools API timed out.",
+            )
 
     def search_claims(
         self,
