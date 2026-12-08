@@ -89,7 +89,7 @@ export const AppLayout: React.FC = () => {
   // Real backend health state check
   const healthQuery = useQuery({
     queryKey: ['health-ready'],
-    queryFn: () => newsApi.getHealth().catch(() => null),
+    queryFn: () => newsApi.getHealth(),
     refetchInterval: 30000,
   });
   const { data: health, isError: isHealthError } = healthQuery;
@@ -203,7 +203,7 @@ export const AppLayout: React.FC = () => {
           <div className="flex items-center justify-between mb-2.5 text-xs">
             <span className="flex items-center gap-1.5 text-teal-400 font-semibold text-[11px] tracking-wide">
               <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse"></span>
-              LIVE DATASTORE
+              {healthQuery.isError || (health && !health.ready) ? 'DEGRADED SERVICE' : 'LIVE DATASTORE'}
             </span>
             <span className="text-[10px] bg-teal-950/80 text-teal-300 px-2 py-0.5 rounded font-mono border border-teal-500/30">
               WAL SQLite
@@ -269,13 +269,13 @@ export const AppLayout: React.FC = () => {
 
           <div className="flex items-center gap-2 sm:gap-3 text-xs font-medium text-slate-600 dark:text-slate-300">
             {/* Real Backend Status Indicator */}
-            {isHealthError ? (
+            {isHealthError || (health && !health.ready) ? (
               <div
                 title="Backend service unreachable"
                 className="flex items-center gap-1.5 px-3 py-1 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900 rounded-full text-[11px] font-semibold"
               >
                 <span className="w-2 h-2 rounded-full bg-red-500"></span>
-                <span className="hidden sm:inline">Backend Offline</span>
+                <span className="hidden sm:inline">{isHealthError ? 'Backend Offline' : 'Service Degraded'}</span>
               </div>
             ) : health ? (
               <div
