@@ -1,0 +1,671 @@
+{
+  "measured_at": "2026-12-08T18:51:11.110369+00:00",
+  "primary_db_path": "data/newslens.db",
+  "demo_snapshot_db_stats": {
+    "articles": 2514,
+    "discoveries": 3141,
+    "schema_migrations_applied": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ]
+  },
+  "ingestion_and_data_quality": {
+    "total_articles": 2959,
+    "article_discoveries": 3586,
+    "discovery_to_unique_article_ratio": 1.211895910780669,
+    "dedup_collisions_absorbed_in_discoveries": 627,
+    "invalid_required_field_records": 0,
+    "metadata_completeness": {
+      "summary": {
+        "missing_count": 1245,
+        "completeness_rate": 0.5792497465359918
+      },
+      "published_at": {
+        "missing_count": 60,
+        "completeness_rate": 0.9797228793511321
+      },
+      "language": {
+        "missing_count": 0,
+        "completeness_rate": 1.0
+      },
+      "country": {
+        "missing_count": 0,
+        "completeness_rate": 1.0
+      },
+      "publisher": {
+        "missing_count": 0,
+        "completeness_rate": 1.0
+      }
+    },
+    "canonical_url_consistency_rate": 0.9256505576208178,
+    "duplicate_canonical_url_articles_in_db": 203,
+    "duplicate_normalized_title_articles_in_db": 202,
+    "unique_publishers": 15,
+    "top_10_publishers": [
+      [
+        "Indian Express (India)",
+        911
+      ],
+      [
+        "Hindustan Times (India)",
+        613
+      ],
+      [
+        "The Hindu (National)",
+        461
+      ],
+      [
+        "Livemint (National & Economy)",
+        227
+      ],
+      [
+        "NDTV (India News)",
+        189
+      ],
+      [
+        "The Times of India (National)",
+        148
+      ],
+      [
+        "Amar Ujala (Uttar Pradesh Hindi)",
+        123
+      ],
+      [
+        "ABP Majha (Marathi)",
+        64
+      ],
+      [
+        "Press Information Bureau (Marathi)",
+        60
+      ],
+      [
+        "ABP Ananda (Bengali)",
+        47
+      ]
+    ],
+    "source_type_distribution": {
+      "rss": 2954,
+      "manual": 5
+    },
+    "origin_distribution": {
+      "rss": 2954,
+      "manual": 5
+    },
+    "language_distribution": {
+      "en": 2647,
+      "hi": 201,
+      "mr": 64,
+      "bn": 47
+    },
+    "country_distribution": {
+      "IN": 2959
+    },
+    "freshness_lag_hours": {
+      "sample_size": 2899,
+      "p10": 1.2840890533333333,
+      "median": 10.256607649166666,
+      "mean": 28.383975877140013,
+      "p90": 98.63121673694445,
+      "p95": 128.52836411258332
+    },
+    "provider_registry_breakdown": {
+      "total_providers": 23,
+      "buckets": {
+        "operational": 15,
+        "rate_limited": 1,
+        "configured_not_tested": 3,
+        "disabled": 4
+      },
+      "providers": [
+        {
+          "id": "toi_national",
+          "name": "The Times of India (National)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 19,
+          "last_http_status": 200,
+          "last_latency_ms": 1087.6718999998047,
+          "error_message": null
+        },
+        {
+          "id": "the_hindu_national",
+          "name": "The Hindu (National)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 60,
+          "last_http_status": 200,
+          "last_latency_ms": 1076.6315999999279,
+          "error_message": null
+        },
+        {
+          "id": "ndtv_india",
+          "name": "NDTV (India News)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 20,
+          "last_http_status": 200,
+          "last_latency_ms": 2548.9006000007066,
+          "error_message": null
+        },
+        {
+          "id": "indian_express_india",
+          "name": "Indian Express (India)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 200,
+          "last_http_status": 200,
+          "last_latency_ms": 1176.7616000006456,
+          "error_message": null
+        },
+        {
+          "id": "hindustan_times_india",
+          "name": "Hindustan Times (India)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 100,
+          "last_http_status": 200,
+          "last_latency_ms": 952.407800000401,
+          "error_message": null
+        },
+        {
+          "id": "livemint_economy",
+          "name": "Livemint (National & Economy)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 35,
+          "last_http_status": 200,
+          "last_latency_ms": 876.5610999998898,
+          "error_message": null
+        },
+        {
+          "id": "pib_english",
+          "name": "Press Information Bureau (English)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 20,
+          "last_http_status": 200,
+          "last_latency_ms": 1389.054700000088,
+          "error_message": null
+        },
+        {
+          "id": "pib_hindi",
+          "name": "Press Information Bureau (Hindi)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 20,
+          "last_http_status": 200,
+          "last_latency_ms": 1131.2394999995377,
+          "error_message": null
+        },
+        {
+          "id": "pib_marathi",
+          "name": "Press Information Bureau (Marathi)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 20,
+          "last_http_status": 200,
+          "last_latency_ms": 764.9348000004466,
+          "error_message": null
+        },
+        {
+          "id": "abp_english",
+          "name": "ABP Live (English)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 10,
+          "last_http_status": 200,
+          "last_latency_ms": 693.5290999999779,
+          "error_message": null
+        },
+        {
+          "id": "abp_hindi",
+          "name": "ABP News (Hindi)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 10,
+          "last_http_status": 200,
+          "last_latency_ms": 533.6342999999033,
+          "error_message": null
+        },
+        {
+          "id": "abp_marathi",
+          "name": "ABP Majha (Marathi)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 21,
+          "last_http_status": 200,
+          "last_latency_ms": 544.6624999995038,
+          "error_message": null
+        },
+        {
+          "id": "abp_bengali",
+          "name": "ABP Ananda (Bengali)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 21,
+          "last_http_status": 200,
+          "last_latency_ms": 630.8426000005056,
+          "error_message": null
+        },
+        {
+          "id": "amar_ujala_breaking",
+          "name": "Amar Ujala (Breaking Hindi)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 11,
+          "last_http_status": 200,
+          "last_latency_ms": 560.2451000004294,
+          "error_message": null
+        },
+        {
+          "id": "amar_ujala_up",
+          "name": "Amar Ujala (Uttar Pradesh Hindi)",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "operational",
+          "bucket": "operational",
+          "items_count": 40,
+          "last_http_status": 200,
+          "last_latency_ms": 550.0997999997708,
+          "error_message": null
+        },
+        {
+          "id": "gdelt_doc_api",
+          "name": "GDELT 2.0 Doc API",
+          "enabled": true,
+          "requires_api_key": false,
+          "is_configured": true,
+          "status_label": "rate_limited",
+          "bucket": "rate_limited",
+          "items_count": 0,
+          "last_http_status": 429,
+          "last_latency_ms": 11065.131500000007,
+          "error_message": "GDELT rate limit exceeded (HTTP 429)."
+        },
+        {
+          "id": "newsdata_io",
+          "name": "NewsData.io",
+          "enabled": true,
+          "requires_api_key": true,
+          "is_configured": true,
+          "status_label": "configured_not_tested",
+          "bucket": "configured_not_tested",
+          "items_count": 0,
+          "last_http_status": null,
+          "last_latency_ms": 0.0,
+          "error_message": "NewsData.io API key is not configured (NEWSDATA_API_KEY). Ingestion skipped."
+        },
+        {
+          "id": "currents",
+          "name": "Currents API",
+          "enabled": true,
+          "requires_api_key": true,
+          "is_configured": true,
+          "status_label": "configured_not_tested",
+          "bucket": "configured_not_tested",
+          "items_count": 0,
+          "last_http_status": null,
+          "last_latency_ms": null,
+          "error_message": null
+        },
+        {
+          "id": "guardian_open_platform",
+          "name": "The Guardian Open Platform",
+          "enabled": false,
+          "requires_api_key": true,
+          "is_configured": false,
+          "status_label": "disabled",
+          "bucket": "disabled",
+          "items_count": 0,
+          "last_http_status": null,
+          "last_latency_ms": null,
+          "error_message": null
+        },
+        {
+          "id": "google_fact_check",
+          "name": "Google Fact Check Tools API",
+          "enabled": true,
+          "requires_api_key": true,
+          "is_configured": true,
+          "status_label": "configured_not_tested",
+          "bucket": "configured_not_tested",
+          "items_count": 0,
+          "last_http_status": null,
+          "last_latency_ms": 545.4184999998688,
+          "error_message": null
+        },
+        {
+          "id": "nyt",
+          "name": "The New York Times APIs",
+          "enabled": false,
+          "requires_api_key": true,
+          "is_configured": false,
+          "status_label": "backlog",
+          "bucket": "disabled",
+          "items_count": 0,
+          "last_http_status": null,
+          "last_latency_ms": null,
+          "error_message": null
+        },
+        {
+          "id": "brave_search",
+          "name": "Brave News Search API",
+          "enabled": false,
+          "requires_api_key": true,
+          "is_configured": false,
+          "status_label": "backlog",
+          "bucket": "disabled",
+          "items_count": 0,
+          "last_http_status": null,
+          "last_latency_ms": null,
+          "error_message": null
+        },
+        {
+          "id": "deccan_herald_national",
+          "name": "Deccan Herald (National)",
+          "enabled": false,
+          "requires_api_key": false,
+          "is_configured": false,
+          "status_label": "retired",
+          "bucket": "disabled",
+          "items_count": 0,
+          "last_http_status": null,
+          "last_latency_ms": null,
+          "error_message": null
+        }
+      ]
+    },
+    "source_status_table_counts": {
+      "success": 15,
+      "empty_or_failed": 1,
+      "rate_limited": 2,
+      "disabled": 1,
+      "no_results": 1
+    },
+    "source_status_total_items_sum": 607,
+    "source_status_latency_ms": {
+      "sample_size": 18,
+      "mean": 1451.5403888889675,
+      "p50": 820.7479500001682,
+      "p95": 3826.33523500059
+    },
+    "ingestion_runs_recorded": [
+      {
+        "execution_id": "16c38c1e817f481289a8b5abd94948c6",
+        "status": "partial_success",
+        "trigger": "api",
+        "received": 607,
+        "inserted": 39,
+        "duration_seconds": 34.0
+      }
+    ],
+    "provider_request_log_summary": {
+      "total_logged_requests": 3,
+      "status_code_counts": {
+        "200": 1,
+        "None": 2
+      },
+      "http_429_count": 0,
+      "timeout_count": 0,
+      "mean_latency_ms": 417.24819999944884
+    }
+  },
+  "intelligence": {
+    "window_size": 250,
+    "deduplication_threshold_0_55": {
+      "latency_ms": 17.64,
+      "cluster_groups": 248,
+      "multi_article_clusters": 2,
+      "articles_grouped_into_multi_clusters": 4,
+      "relationship_counts": {
+        "similar_coverage": 2
+      },
+      "similarity_score_stats": {
+        "count": 0,
+        "min": null,
+        "median": null,
+        "mean": null,
+        "max": null
+      }
+    },
+    "story_intelligence_v2": {
+      "latency_ms": 1527.07,
+      "story_clusters_count": 230,
+      "multi_article_stories_count": 2,
+      "multi_publisher_stories_count": 1,
+      "articles_in_multi_article_stories": 22,
+      "story_size_stats": {
+        "min": 1,
+        "median": 1.0,
+        "mean": 1.0869565217391304,
+        "p90": 1.0,
+        "max": 20
+      },
+      "non_primary_relationship_counts": {
+        "confirmed_duplicate": 19,
+        "probable_syndication": 1
+      },
+      "relationship_confidence_stats": {
+        "count": 20,
+        "min": 0.65,
+        "median": 1.0,
+        "mean": 0.9824999999999999,
+        "max": 1.0
+      }
+    },
+    "topic_intelligence": {
+      "latency_ms": 119.13,
+      "topics_extracted": 60,
+      "spikes_flagged": 0,
+      "emerging_candidates": 20,
+      "article_coverage_count": 161,
+      "article_coverage_rate": 0.644,
+      "topic_article_count_mean": 5.283333333333333,
+      "spike_ratio_median": 1.0,
+      "spike_ratio_max": 20.0
+    }
+  },
+  "evidence_and_api": {
+    "evidence_retrieval_8claims": {
+      "bm25plus_mrr": 1.0,
+      "bm25plus_top1_recall": 1.0,
+      "bm25plus_p95_ms": 0.22,
+      "bm25plus_mean_top1_similarity": 0.0,
+      "fts5_mrr": 1.0,
+      "fts5_top1_recall": 1.0,
+      "fts5_p95_ms": 3.53,
+      "unrelated_false_match_rate_bm25": 0.0,
+      "unrelated_false_match_rate_fts5": 0.0
+    },
+    "api_contract_and_latency": {
+      "rfc7807_validation_errors_valid": true,
+      "endpoints": {
+        "GET /api/v1/health [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 1.4,
+          "p95_ms": 7.72
+        },
+        "GET /api/v1/health/ready [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 4.03,
+          "p95_ms": 45.12
+        },
+        "GET /api/v1/dashboard/summary [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 20.9,
+          "p95_ms": 40.25
+        },
+        "GET /api/v1/articles?limit=20 [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 6.91,
+          "p95_ms": 13.89
+        },
+        "GET /api/v1/articles?q=India&search_mode=fts [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 7.15,
+          "p95_ms": 7.4
+        },
+        "GET /api/v1/articles/search/health [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 982.74,
+          "p95_ms": 1003.94
+        },
+        "GET /api/v1/coverage/clusters?limit=5 [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 6.24,
+          "p95_ms": 21.16
+        },
+        "GET /api/v1/coverage/stories?limit=20 [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 28.11,
+          "p95_ms": 30.19
+        },
+        "GET /api/v1/coverage/topics?limit=20 [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 58.7,
+          "p95_ms": 60.24
+        },
+        "GET /api/v1/methodology [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 1.74,
+          "p95_ms": 16.91
+        },
+        "GET /api/v1/integrations [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 135.06,
+          "p95_ms": 141.06
+        },
+        "GET /api/v1/ingestion/status [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 76.82,
+          "p95_ms": 78.06
+        },
+        "POST /api/v1/analysis [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 26.81,
+          "p95_ms": 27.36
+        },
+        "POST /api/v1/evidence/search [200]": {
+          "expected_status": 200,
+          "observed_status": 200,
+          "p50_ms": 4.9,
+          "p95_ms": 6.6
+        },
+        "GET /api/v1/coverage/clusters?limit=4 [422]": {
+          "expected_status": 422,
+          "observed_status": 422,
+          "p50_ms": 1.26,
+          "p95_ms": 1.48
+        },
+        "POST /api/v1/analysis [422]": {
+          "expected_status": 422,
+          "observed_status": 422,
+          "p50_ms": 1.47,
+          "p95_ms": 2.31
+        }
+      }
+    },
+    "dossier_export_verification": {
+      "create_status": 200,
+      "create_latency_ms": 385.08,
+      "investigation_id": "INV-ART-7EA19771BE",
+      "dossier_data_keys": [
+        "chronological_timeline",
+        "created_at",
+        "evidence_and_fact_checks",
+        "executive_overview",
+        "generated_at",
+        "investigation_id",
+        "methodology_and_limitations",
+        "ml_screening",
+        "publisher_analysis",
+        "schema_version",
+        "source_id",
+        "source_provenance",
+        "source_type",
+        "story_context",
+        "topic_context"
+      ],
+      "exports": {
+        "json": {
+          "status_code": 200,
+          "bytes": 9315,
+          "latency_ms": 9.32,
+          "sections_count": 3
+        },
+        "csv": {
+          "status_code": 200,
+          "bytes": 1311,
+          "latency_ms": 6.13,
+          "csv_rows": 5
+        },
+        "pdf": {
+          "status_code": 200,
+          "bytes": 5018,
+          "latency_ms": 6.16,
+          "valid_pdf_header": true
+        }
+      }
+    }
+  }
+}
