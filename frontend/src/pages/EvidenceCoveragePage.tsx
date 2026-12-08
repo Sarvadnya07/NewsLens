@@ -434,15 +434,17 @@ export const EvidenceCoveragePage: React.FC = () => {
   if (isInvLoading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[55vh] gap-3">
-        <RefreshCw className="w-8 h-8 text-teal-600 animate-spin" />
-        <p className="text-xs font-medium text-slate-500 font-mono">Loading OSINT Evidence & Coverage Topology...</p>
+        <RefreshCw className="w-8 h-8 text-teal-600 dark:text-teal-400 animate-spin" />
+        <p className="text-xs font-medium text-slate-500 dark:text-slate-400 font-mono">
+          Loading OSINT Evidence & Coverage Topology...
+        </p>
       </div>
     );
   }
 
   if (invError) {
     return (
-      <div className="p-6 bg-red-50 border border-red-200 rounded-xl text-red-700 space-y-3">
+      <div className="p-6 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-xl text-red-700 dark:text-red-300 space-y-3">
         <h3 className="font-bold text-base">OSINT Investigation Topology Unavailable</h3>
         <p className="text-xs">Unable to load investigation records from the backend API. Ensure the service is active.</p>
         <button

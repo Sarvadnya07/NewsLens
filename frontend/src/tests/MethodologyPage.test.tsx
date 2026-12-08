@@ -68,6 +68,9 @@ describe('MethodologyPage', () => {
       expect(screen.getByText('1. Ingestion Engine')).toBeDefined();
       expect(screen.getByText('Macro F1-Score')).toBeDefined();
       expect(screen.getByText('No Automated Truth Claims')).toBeDefined();
+      expect(
+        screen.getByText(/Empirical held-out test metrics on the canonical US political LIAR benchmark/i)
+      ).toBeDefined();
     });
   });
 });

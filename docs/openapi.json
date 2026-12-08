@@ -256,7 +256,6 @@
       "APIResponse_Dict_str__Any__": {
         "properties": {
           "data": {
-            "additionalProperties": true,
             "title": "Data",
             "type": "object"
           },
@@ -742,7 +741,6 @@
       "APIResponse_dict_": {
         "properties": {
           "data": {
-            "additionalProperties": true,
             "title": "Data",
             "type": "object"
           },
@@ -833,7 +831,6 @@
         "properties": {
           "chronological_timeline": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Chronological Timeline",
@@ -844,12 +841,10 @@
             "type": "string"
           },
           "evidence_and_fact_checks": {
-            "additionalProperties": true,
             "title": "Evidence And Fact Checks",
             "type": "object"
           },
           "executive_overview": {
-            "additionalProperties": true,
             "title": "Executive Overview",
             "type": "object"
           },
@@ -862,17 +857,14 @@
             "type": "string"
           },
           "methodology_and_limitations": {
-            "additionalProperties": true,
             "title": "Methodology And Limitations",
             "type": "object"
           },
           "ml_screening": {
-            "additionalProperties": true,
             "title": "Ml Screening",
             "type": "object"
           },
           "publisher_analysis": {
-            "additionalProperties": true,
             "title": "Publisher Analysis",
             "type": "object"
           },
@@ -886,7 +878,6 @@
             "type": "string"
           },
           "source_provenance": {
-            "additionalProperties": true,
             "title": "Source Provenance",
             "type": "object"
           },
@@ -895,12 +886,10 @@
             "type": "string"
           },
           "story_context": {
-            "additionalProperties": true,
             "title": "Story Context",
             "type": "object"
           },
           "topic_context": {
-            "additionalProperties": true,
             "title": "Topic Context",
             "type": "object"
           }
@@ -971,7 +960,6 @@
           "fact_check_matches": {
             "default": [],
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Fact Check Matches",
@@ -1315,7 +1303,6 @@
             "anyOf": [
               {
                 "items": {
-                  "additionalProperties": true,
                   "type": "object"
                 },
                 "type": "array"
@@ -1510,7 +1497,6 @@
             "type": "integer"
           },
           "dossier_export": {
-            "additionalProperties": true,
             "title": "Dossier Export",
             "type": "object"
           },
@@ -1520,7 +1506,6 @@
           },
           "fact_checks": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Fact Checks",
@@ -1534,7 +1519,6 @@
             "type": "string"
           },
           "ml_screening": {
-            "additionalProperties": true,
             "title": "Ml Screening",
             "type": "object"
           },
@@ -1542,7 +1526,6 @@
             "$ref": "#/components/schemas/ArticleResponse"
           },
           "provenance": {
-            "additionalProperties": true,
             "title": "Provenance",
             "type": "object"
           },
@@ -1922,7 +1905,6 @@
             "title": "Cluster Id"
           },
           "data": {
-            "additionalProperties": true,
             "default": {},
             "title": "Data",
             "type": "object"
@@ -2186,7 +2168,6 @@
           "providers": {
             "default": [],
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Providers",
@@ -2195,7 +2176,6 @@
           "quota_telemetry": {
             "anyOf": [
               {
-                "additionalProperties": true,
                 "type": "object"
               },
               {
@@ -2253,7 +2233,6 @@
           "detail": {
             "anyOf": [
               {
-                "additionalProperties": true,
                 "type": "object"
               },
               {
@@ -2354,7 +2333,6 @@
           "quota": {
             "anyOf": [
               {
-                "additionalProperties": true,
                 "type": "object"
               },
               {
@@ -2381,7 +2359,6 @@
           },
           "source_statuses": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Source Statuses",
@@ -2578,12 +2555,10 @@
       "InvestigationDossier": {
         "properties": {
           "data_quality": {
-            "additionalProperties": true,
             "title": "Data Quality",
             "type": "object"
           },
           "dossier": {
-            "additionalProperties": true,
             "title": "Dossier",
             "type": "object"
           },
@@ -2593,14 +2568,12 @@
           },
           "fact_checks": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Fact Checks",
             "type": "array"
           },
           "investigation": {
-            "additionalProperties": true,
             "title": "Investigation",
             "type": "object"
           },
@@ -2612,12 +2585,10 @@
             "type": "array"
           },
           "ml_screening": {
-            "additionalProperties": true,
             "title": "Ml Screening",
             "type": "object"
           },
           "provenance": {
-            "additionalProperties": true,
             "title": "Provenance",
             "type": "object"
           },
@@ -2751,7 +2722,6 @@
             "type": "object"
           },
           "dataset_split": {
-            "additionalProperties": true,
             "title": "Dataset Split",
             "type": "object"
           },
@@ -3655,7 +3625,6 @@
           "recent_history": {
             "description": "Recent ingestion runs",
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Recent History",
@@ -3884,7 +3853,6 @@
           },
           "publisher_participation": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Publisher Participation",
@@ -3903,7 +3871,6 @@
           },
           "suspected_syndicated_groups": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Suspected Syndicated Groups",
@@ -3911,7 +3878,6 @@
           },
           "timeline": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Timeline",
@@ -4090,7 +4056,6 @@
         "properties": {
           "emerging_candidates": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Emerging Candidates",
@@ -4117,7 +4082,6 @@
           },
           "spikes": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Spikes",
@@ -4144,7 +4108,6 @@
         "properties": {
           "activity_timeline": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Activity Timeline",
@@ -4211,7 +4174,6 @@
           },
           "publisher_timeline": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Publisher Timeline",
@@ -4226,14 +4188,12 @@
           },
           "related_topics": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "title": "Related Topics",
             "type": "array"
           },
           "spike_analysis": {
-            "additionalProperties": true,
             "title": "Spike Analysis",
             "type": "object"
           },

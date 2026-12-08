@@ -61,12 +61,16 @@ describe('admin session transport', () => {
     setAdminSessionToken('temporary-session-token');
 
     await api.post('/integrations/sample_provider/test');
+    await api.post('/integrations/sample_provider/diagnose');
+    await api.post('/integrations/sample_provider/refresh');
     await api.post('/ingestion/refresh');
     await api.get('/dashboard/summary');
 
     expect(getHeader(requests[0], 'X-Admin-Session')).toBe('temporary-session-token');
     expect(getHeader(requests[1], 'X-Admin-Session')).toBe('temporary-session-token');
-    expect(getHeader(requests[2], 'X-Admin-Session')).toBeUndefined();
+    expect(getHeader(requests[2], 'X-Admin-Session')).toBe('temporary-session-token');
+    expect(getHeader(requests[3], 'X-Admin-Session')).toBe('temporary-session-token');
+    expect(getHeader(requests[4], 'X-Admin-Session')).toBeUndefined();
     expect(requests.every((request) => getHeader(request, 'X-Admin-Key') === undefined)).toBe(true);
   });
 

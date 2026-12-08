@@ -48,11 +48,18 @@ export const MethodologyPage: React.FC = () => {
     );
   }
 
-  // Format performance metrics for chart
+  // Normalize mixed percentage ("63.1%") and unit-interval ("0.626") scores onto [0, 1]
+  const parseMetricUnit = (raw: string): number => {
+    const trimmed = String(raw ?? '').trim();
+    const parsed = parseFloat(trimmed);
+    if (!Number.isFinite(parsed)) return 0;
+    return trimmed.endsWith('%') ? parsed / 100 : parsed;
+  };
+
   const metricsChartData = methodology.performance_metrics.map((pm) => ({
     name: pm.metric,
-    'Model Score': parseFloat(pm.evaluation_score) || 0,
-    'Random Baseline': parseFloat(pm.baseline_random) || 0,
+    'Model Score': Number(parseMetricUnit(pm.evaluation_score).toFixed(4)),
+    'Random Baseline': Number(parseMetricUnit(pm.baseline_random).toFixed(4)),
   }));
 
   // Format dataset split for pie chart
@@ -90,6 +97,7 @@ ${methodology.limitations.map((lim) => `#### ${lim.title}\n${lim.description}\nP
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -148,7 +156,7 @@ ${methodology.limitations.map((lim) => `#### ${lim.title}\n${lim.description}\nP
                 Model Performance & Calibration
               </h3>
               <p className="text-[11px] text-slate-400">
-                Empirical validation metrics across multi-fold stratified Indian media splits
+                Empirical held-out test metrics on the canonical US political LIAR benchmark
               </p>
             </div>
             <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-800">

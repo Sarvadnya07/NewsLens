@@ -116,7 +116,7 @@ api.interceptors.request.use((config) => {
   const isPrivilegedAction =
     method === 'post' &&
     (path === 'ingestion/refresh' ||
-      /^integrations\/[^/]+\/(?:test|refresh)$/.test(path));
+      /^integrations\/[^/]+\/(?:test|diagnose|refresh)$/.test(path));
   const isSessionRevocation = method === 'delete' && path === 'admin/session';
 
   if ((isPrivilegedAction || isSessionRevocation) && hasAdminSessionToken()) {
@@ -185,7 +185,7 @@ api.interceptors.response.use(
     if (
       error.response?.status === 401 &&
       (errorPath === 'ingestion/refresh' ||
-        /^integrations\/[^/]+\/(?:test|refresh)$/.test(errorPath))
+        /^integrations\/[^/]+\/(?:test|diagnose|refresh)$/.test(errorPath))
     ) {
       clearAdminSessionToken();
     }
@@ -279,7 +279,9 @@ export const newsApi = {
 
   // Coverage
   getCoverageClusters: async (limit: number = 30) => {
-    const res = await api.get<APIResponse<any[]>>('/coverage/clusters', { params: { limit } });
+    const res = await api.get<APIResponse<import('../types/api').CoverageCluster[]>>('/coverage/clusters', {
+      params: { limit },
+    });
     return res.data.data;
   },
 

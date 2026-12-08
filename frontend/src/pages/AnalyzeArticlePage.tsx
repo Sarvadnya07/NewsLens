@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { newsApi } from '../services/api';
 import { useSearchParams, Link } from 'react-router-dom';
@@ -25,6 +25,8 @@ export const AnalyzeArticlePage: React.FC = () => {
   const initialText = searchParams.get('text') || '';
   const [textInput, setTextInput] = useState(initialText);
 
+  const autoScreenedTextRef = useRef<string | null>(null);
+
   const { data: health } = useQuery({
     queryKey: ['health-ready'],
     queryFn: () => newsApi.getHealth(),
@@ -35,7 +37,8 @@ export const AnalyzeArticlePage: React.FC = () => {
   });
 
   useEffect(() => {
-    if (initialText && !analysisMutation.data && !analysisMutation.isPending) {
+    if (initialText && autoScreenedTextRef.current !== initialText) {
+      autoScreenedTextRef.current = initialText;
       analysisMutation.mutate(initialText);
     }
   }, [initialText, analysisMutation]);

@@ -165,4 +165,27 @@ describe('AnalyzeArticlePage', () => {
       expect(screen.getByText('Insufficient / No Meaningful Model Signal')).toBeDefined();
     });
   });
+
+  it('triggers auto-screening only once when initial query text fails', async () => {
+    const analyzeSpy = vi
+      .spyOn(newsApi, 'analyzeArticle')
+      .mockRejectedValue(new Error('Service unavailable'));
+
+    window.history.pushState({}, '', '/analyze?text=Initial%20claim%20for%20screening');
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <AnalyzeArticlePage />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(analyzeSpy).toHaveBeenCalledTimes(1);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(analyzeSpy).toHaveBeenCalledTimes(1);
+    window.history.pushState({}, '', '/');
+  });
 });

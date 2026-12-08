@@ -81,13 +81,16 @@ export const mockSummary = {
     risk_distribution: { low: 1100, medium: 260, high: 60 },
     clusters: [
       {
-        cluster_id: 'cl-energy-2026',
-        title: 'National Clean Energy Roadmap 2026',
-        article_count: 18,
-        dominant_category: 'National Policy',
-        avg_risk_score: 0.12,
-        first_seen: '2026-11-14T06:00:00Z',
-        last_updated: '2026-11-14T12:30:00Z',
+        primary_article: mockArticles.data.items[0],
+        related_articles: [
+          {
+            article: mockArticles.data.items[1],
+            similarity: 0.78,
+            relationship: 'similar_coverage',
+          },
+        ],
+        publishers: ['The Hindu', 'PIB Fact Check'],
+        total_coverage_count: 2,
       },
     ],
   },

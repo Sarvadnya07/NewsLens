@@ -297,6 +297,19 @@ export interface SearchHealthResponse {
   checked_at: string;
 }
 
+export interface CoverageRelatedArticleItem {
+  article: Article;
+  similarity: number;
+  relationship: string;
+}
+
+export interface CoverageCluster {
+  primary_article: Article;
+  related_articles: CoverageRelatedArticleItem[];
+  publishers: string[];
+  total_coverage_count: number;
+}
+
 export interface GraphNode {
   id: string;
   label: string;

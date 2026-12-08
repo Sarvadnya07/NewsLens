@@ -235,7 +235,7 @@ def test_migrations_are_idempotent_on_reopen(tmp_path):
         row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")
     ]
     conn.close()
-    assert versions == [1, 2, 3, 4, 5, 6, 7]
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8]
 
 
 def test_concurrent_startup_does_not_crash_migrations(tmp_path):

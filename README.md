@@ -82,7 +82,7 @@ Digital news reporting in India is characterized by rapid dissemination across h
 | **BM25Plus Fact-Check Retrieval** | Local search over curated fact-checks (PIB Fact Check, Alt News, BOOM Live) with vocabulary-overlap guards to prevent spurious matches. | `[Implemented]` |
 | **Syndication Clustering & Graph** | Cross-publisher article clustering using TF-IDF cosine similarity to reveal wire reprints (`≥ 0.90`), syndication (`≥ 0.70`), and related reporting (`≥ 0.55`) with interactive Cytoscape network graph visualization. | `[Implemented]` |
 | **FastAPI REST Gateway** | Modern OpenAPI-compliant REST backend exposing dashboard metrics, articles, analysis, evidence, and ingestion endpoints under `/api/v1`. | `[Implemented]` |
-| **React 19 + TypeScript Frontend** | Modern single-page application built with React 19, TypeScript, Vite, TanStack Query, and Tailwind CSS across all 5 operational workspaces. | `[Implemented]` |
+| **React 19 + TypeScript Frontend** | Modern single-page application built with React 19, TypeScript, Vite, TanStack Query, and Tailwind CSS across all 6 operational workspaces. | `[Implemented]` |
 | **Automated Live Webhook Sync** | Continuous webhook-driven fact-check ingestion from IFCN open registries. | `[Planned]` |
 
 ---
@@ -144,7 +144,7 @@ flowchart TD
 
 | Layer | Technologies | Purpose |
 |---|---|---|
-| **Frontend SPA** | React 19, TypeScript 5.7+, Vite 6, Tailwind CSS, TanStack Query, Cytoscape.js, Lucide Icons | Production user interface, reactive state management, network graph rendering. |
+| **Frontend SPA** | React 19, TypeScript 5.7+, Vite 8, Tailwind CSS 4, TanStack Query, Cytoscape.js, Lucide Icons | Production user interface, reactive state management, network graph rendering. |
 | **API Gateway** | Python 3.12, FastAPI 0.115+, Pydantic v2, Uvicorn | RESTful API gateway, schema serialization, CORS handling, error boundaries. |
 | **Persistence** | SQLite 3 (WAL Mode), Savepoint Migration Runner | Local high-concurrency ACID storage with atomic schema versioning. |
 | **Ingestion & Networking** | HTTPX, Feedparser, DefusedXML | Secure, bounded HTTP client with SSRF guards and feed parsing. |
@@ -212,10 +212,10 @@ NewsLens-India/
 │   ├── DEVELOPMENT.md             # Developer manual & contributor guide
 │   └── diagnostics/               # Remediation audits & acceptance reports
 ├── scripts/                       # Operational & diagnostic utilities
-│   ├── run_all_checks.py          # Unified lint, security, & test runner
 │   ├── export_openapi.py          # Regenerates docs/openapi.json from the app
 │   ├── check_frontend_contract.py # Fails when TS types drift from the API
 │   ├── check_doc_routes.py        # Fails when docs advertise a missing route
+│   ├── smoke_test.py              # Post-deployment API & web smoke tests
 │   └── verify_newsdata_live.py    # NewsData.io diagnostic & safe connectivity test
 ├── tests/                         # Test suites
 │   ├── conftest.py                # Isolated test database fixture & safety guards

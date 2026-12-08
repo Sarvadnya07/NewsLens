@@ -185,4 +185,63 @@ describe('DashboardPage', () => {
       expect(screen.queryByText('An unexpected internal server error occurred.')).toBeNull();
     });
   });
+
+  it('requests valid coverage cluster limit (>= 5) and renders CoverageCluster items', async () => {
+    const clusterSpy = vi.spyOn(newsApi, 'getCoverageClusters').mockResolvedValueOnce([
+      {
+        primary_article: {
+          id: 'clu_art_1',
+          title: 'Cyclone Alert Issued Across Coastal Tamil Nadu',
+          publisher: 'The Hindu',
+          url: 'https://example.com/cyclone',
+          published_at: new Date().toISOString(),
+          ingested_at: new Date().toISOString(),
+          source_type: 'rss',
+          summary: '',
+        },
+        related_articles: [],
+        publishers: ['The Hindu', 'NDTV'],
+        total_coverage_count: 3,
+      },
+    ]);
+
+    vi.spyOn(newsApi, 'getDashboardSummary').mockResolvedValueOnce({
+      total_articles: 10,
+      active_sources_count: 2,
+      total_configured_sources: 2,
+      coverage_clusters_count: 1,
+      fact_check_matches_count: 0,
+      recent_articles: [
+        {
+          id: 'art_lead',
+          title: 'Lead Headline',
+          publisher: 'NDTV',
+          url: 'https://example.com/lead',
+          published_at: new Date().toISOString(),
+          ingested_at: new Date().toISOString(),
+          source_type: 'rss',
+          summary: '',
+        },
+      ],
+      source_statuses: [],
+      sources_distribution: { rss: 10 },
+      publishers_distribution: { NDTV: 10 },
+    });
+
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <DashboardPage />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(clusterSpy).toHaveBeenCalledWith(5);
+      expect(screen.getByText('Cyclone Alert Issued Across Coastal Tamil Nadu')).toBeDefined();
+      expect(screen.getByText('3 articles')).toBeDefined();
+      expect(screen.getByText('2 distinct publishers')).toBeDefined();
+    });
+  });
 });
