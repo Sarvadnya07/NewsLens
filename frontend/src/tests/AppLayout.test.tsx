@@ -5,8 +5,6 @@ import { BrowserRouter } from 'react-router-dom';
 import { ThemeProvider } from '../context';
 import { newsApi } from '../services/api';
 import { AppLayout } from '../components/layout/AppLayout';
-import { ThemeProvider } from '../context';
-import { newsApi } from '../services/api';
 
 const readyStatus = {
   ready: true,
