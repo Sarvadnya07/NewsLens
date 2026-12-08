@@ -194,9 +194,26 @@ jobs:
           python-version: '3.12'
 
       - name: Launch Services with Docker Compose
+        shell: bash
         run: |
-          docker compose up -d
-          sleep 10
+          # Compose defaults to APP_ENV=production and deliberately fails closed
+          # unless an admin key is configured. Use a one-run key for this isolated
+          # smoke-test stack; never reuse a real deployment credential.
+          CI_ADMIN_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          {
+            printf 'APP_ENV=production\n'
+            printf 'APP_DEBUG=false\n'
+            printf 'ADMIN_API_KEY=%s\n' "$CI_ADMIN_API_KEY"
+            printf 'GDELT_ENABLED=false\n'
+            printf 'NEWSDATA_ENABLED=false\n'
+            printf 'PIB_ENABLED=false\n'
+            printf 'ABP_RSS_ENABLED=false\n'
+            printf 'AMAR_UJALA_RSS_ENABLED=false\n'
+          } > .env
+          chmod 600 .env
+          unset CI_ADMIN_API_KEY
+
+          docker compose up -d --wait --wait-timeout 120
           docker compose ps
 
       - name: Execute Post-Deployment Smoke Tests
