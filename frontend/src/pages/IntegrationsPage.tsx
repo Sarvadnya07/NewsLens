@@ -472,8 +472,18 @@ AMAR_UJALA_RSS_ENABLED=true`;
       </section>
 
       {actionError && (
-        <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
-          {actionError}
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 flex items-center justify-between gap-3"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="px-2 py-1 rounded border border-rose-300 bg-white text-rose-700 hover:bg-rose-100 font-semibold shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 

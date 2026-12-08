@@ -266,6 +266,17 @@ def _migration_005_add_runtime_tables(conn: sqlite3.Connection) -> None:
             articles_inserted INTEGER DEFAULT 0
         )
     """)
+    run_cols = _get_table_columns(conn, "ingestion_runs")
+    for col_name, col_def in (
+        ("stale_after_at", "TEXT"),
+        ("duration_seconds", "REAL"),
+        ("detail", "TEXT"),
+        ("articles_received", "INTEGER DEFAULT 0"),
+        ("articles_inserted", "INTEGER DEFAULT 0"),
+    ):
+        if col_name not in run_cols:
+            logger.info("Adding '%s' column to ingestion_runs table", col_name)
+            cursor.execute(f"ALTER TABLE ingestion_runs ADD COLUMN {col_name} {col_def}")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_ingestion_runs_status ON ingestion_runs(status)")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS feed_cache (
@@ -566,6 +577,24 @@ def _migration_007_add_story_topic_dossier_tables(conn: sqlite3.Connection) -> N
     )
 
 
+def _migration_008_reconcile_ingestion_runs_columns(conn: sqlite3.Connection) -> None:
+    """Migration 008: Ensure ingestion_runs has columns required by DatabaseManager."""
+    if not _table_exists(conn, "ingestion_runs"):
+        return
+    cursor = conn.cursor()
+    run_cols = _get_table_columns(conn, "ingestion_runs")
+    for col_name, col_def in (
+        ("stale_after_at", "TEXT"),
+        ("duration_seconds", "REAL"),
+        ("detail", "TEXT"),
+        ("articles_received", "INTEGER DEFAULT 0"),
+        ("articles_inserted", "INTEGER DEFAULT 0"),
+    ):
+        if col_name not in run_cols:
+            logger.info("Migration 008: Adding '%s' column to ingestion_runs", col_name)
+            cursor.execute(f"ALTER TABLE ingestion_runs ADD COLUMN {col_name} {col_def}")
+
+
 MIGRATION_REGISTRY: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_add_origin_and_telemetry", _migration_001_add_origin_and_telemetry),
     (2, "002_add_discoveries_and_quotas", _migration_002_add_discoveries_and_quotas),
@@ -574,6 +603,7 @@ MIGRATION_REGISTRY: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] 
     (5, "005_add_runtime_tables", _migration_005_add_runtime_tables),
     (6, "006_add_fts5_search", _migration_006_add_fts5_search),
     (7, "007_add_story_topic_dossier_tables", _migration_007_add_story_topic_dossier_tables),
+    (8, "008_reconcile_ingestion_runs_columns", _migration_008_reconcile_ingestion_runs_columns),
 ]
 
 

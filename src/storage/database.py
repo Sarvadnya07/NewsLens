@@ -827,7 +827,7 @@ class DatabaseManager:
                         pass
                 return False
             cursor.execute(
-                "INSERT INTO ingestion_runs (execution_id, scope, trigger, started_at, stale_after_at) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO ingestion_runs (execution_id, scope, trigger, status, started_at, stale_after_at) VALUES (?, ?, ?, 'running', ?, ?)",
                 (
                     execution_id,
                     scope,

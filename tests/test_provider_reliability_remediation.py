@@ -346,3 +346,47 @@ def test_newsdata_probe_credentials_classifies_auth_and_quota_and_respects_budge
     http_call.assert_not_called()
     assert res_budget.status == STATUS_QUOTA_EXCEEDED
     assert res_budget.requests_issued == 0
+
+
+def test_legacy_ingestion_runs_table_migrates_stale_after_at_and_claims_run(tmp_path: Path):
+    """Legacy DBs with older ingestion_runs schema must migrate cleanly via Migration 008."""
+    import sqlite3
+
+    from src.ingestion.contracts import IngestionExecution, RunStatus
+
+    db_file = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("""
+        CREATE TABLE schema_migrations (
+            version INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            applied_at TEXT NOT NULL
+        )
+    """)
+    for v in range(1, 8):
+        conn.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+            (v, f"legacy_{v}", "2026-01-01T00:00:00Z"),
+        )
+    conn.execute("""
+        CREATE TABLE ingestion_runs (
+            execution_id TEXT PRIMARY KEY,
+            scope TEXT NOT NULL,
+            trigger TEXT NOT NULL,
+            status TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            articles_received INTEGER DEFAULT 0,
+            articles_inserted INTEGER DEFAULT 0
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+    migrated_db = DatabaseManager(db_path=str(db_file))
+    assert migrated_db.claim_ingestion_run("exec-legacy-1", scope="all") is True
+    execution = IngestionExecution(execution_id="exec-legacy-1", scope="all")
+    execution.status = RunStatus.SUCCESS
+    migrated_db.finish_ingestion_run(execution)
+    runs = migrated_db.list_ingestion_runs()
+    assert len(runs) == 1
+    assert runs[0]["status"] == "success"
