@@ -16,18 +16,70 @@ import type {
   ProblemFieldError,
 } from '../types/api';
 
-function resolveApiBaseUrl(raw?: string): string {
+const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]']);
+
+export function resolveApiBaseUrl(
+  raw?: string,
+  options: { strictProd?: boolean } = {},
+): string {
+  const strictProd = Boolean(options.strictProd);
   const trimmed = (raw || '').trim().replace(/\/+$/, '');
-  if (!trimmed) return '/api/v1';
-  return trimmed.endsWith('/api/v1') ? trimmed : `${trimmed}/api/v1`;
+
+  if (!trimmed) {
+    if (strictProd) {
+      throw new Error(
+        'VITE_API_BASE_URL is required in production and cannot fall back to relative /api/v1.',
+      );
+    }
+    return '/api/v1';
+  }
+
+  if (trimmed.startsWith('/')) {
+    if (strictProd) {
+      throw new Error(
+        `VITE_API_BASE_URL must be an absolute HTTPS URL in production, got "${trimmed}".`,
+      );
+    }
+    if (trimmed === '/api/v1' || trimmed.endsWith('/api/v1')) return trimmed;
+    return trimmed === '' ? '/api/v1' : `${trimmed}/api/v1`;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid VITE_API_BASE_URL "${trimmed}": expected a valid http(s) URL.`);
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Invalid VITE_API_BASE_URL protocol "${parsed.protocol}": expected http: or https:.`);
+  }
+
+  if (strictProd) {
+    if (parsed.protocol !== 'https:') {
+      throw new Error(`Production VITE_API_BASE_URL must use https:, got "${parsed.protocol}".`);
+    }
+    if (LOCALHOST_HOSTNAMES.has(parsed.hostname.toLowerCase())) {
+      throw new Error(`Production VITE_API_BASE_URL cannot target localhost ("${parsed.hostname}").`);
+    }
+  }
+
+  const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+  const basePath = normalizedPath.endsWith('/api/v1')
+    ? normalizedPath
+    : `${normalizedPath}/api/v1`;
+
+  return `${parsed.origin}${basePath}`;
 }
 
 const api = axios.create({
-  baseURL: resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL),
+  baseURL: resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL, {
+    strictProd: import.meta.env.VITE_VERCEL_ENV === 'production',
+  }),
   headers: {
     'Content-Type': 'application/json',
   },
-  // 45s timeout accommodates Render Free cold starts after 15-min inactivity spin-down.
+  // 45s timeout for standard API requests once backend is warm.
   timeout: 45000,
 });
 
@@ -164,10 +216,11 @@ export const newsApi = {
     return res.data.data;
   },
 
-  // Health
-  getHealth: async () => {
-    // A 503 from /health/ready is useful diagnostic data, not an empty response.
+  // Health (dedicated 75s timeout accommodates Render Free cold starts; 503 carries structured readiness JSON)
+  getHealth: async (signal?: AbortSignal): Promise<ReadinessStatus> => {
     const res = await api.get<APIResponse<ReadinessStatus>>('/health/ready', {
+      signal,
+      timeout: 75000,
       validateStatus: (status) => (status >= 200 && status < 300) || status === 503,
     });
     if (!res.data?.data) {

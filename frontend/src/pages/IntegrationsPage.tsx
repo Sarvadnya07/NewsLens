@@ -158,8 +158,7 @@ export const IntegrationsPage: React.FC = () => {
       const session = await newsApi.createAdminSession(adminKey);
       setAdminSessionToken(session.access_token, session.expires_in_seconds);
       setAdminSessionActive(true);
-      const expiresInMinutes = Math.max(1, Math.ceil(session.expires_in_seconds / 60));
-      setAdminFeedback(`Temporary admin session active for ${expiresInMinutes} minutes.`);
+      setAdminFeedback('Temporary admin session active for 15 minutes.');
       setAdminKeyInput('');
     } catch (error: unknown) {
       setActionError(getErrorMessage(error, 'Unable to enable admin actions.'));

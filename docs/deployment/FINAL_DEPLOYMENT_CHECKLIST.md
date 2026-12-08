@@ -1,16 +1,23 @@
 # NewsLens 2.0 — Final Deployment Checklist (Vercel + Render)
 
-## Pre-Deploy Local Verification (Completed)
-- [x] `frontend/vercel.json` configured for Vite SPA routing (`dist/`, `pnpm install --frozen-lockfile`, `pnpm run build`).
-- [x] `frontend/src/services/api.ts` normalizes `VITE_API_BASE_URL` and sets 45s timeout for Render Free cold starts.
+## Pre-Deploy Local Verification
+- [x] `frontend/vercel.json` and root `vercel.json` configured strictly for Vite SPA routing (no Vercel FastAPI serverless target).
+- [x] `.nvmrc` aligned to `24` matching `frontend/package.json` (`>=24.0.0`) and CI (`node-version: '24'`).
+- [x] `frontend/src/services/api.ts` normalizes `VITE_API_BASE_URL`, enforces fail-fast validation on Vercel production builds (`frontend/vite.config.ts`), and uses a dedicated `75s` timeout + `503` payload parsing for `/health/ready`.
+- [x] `frontend/src/components/layout/AppLayout.tsx` distinguishes `Backend waking up`, `Backend offline`, `Database unavailable`, `ML model unavailable`, `Service degraded`, `Connection restored`, and `API Synchronized` with bounded exponential backoff.
 - [x] `render.yaml` configured for `plan: free`, `APP_ENV=production`, `APP_DEBUG=false`, `NEWSLENS_DB_PATH=/tmp/newslens.db`, and disabled auto-ingestion.
-- [x] `deploy/demo_snapshot.db` generated and verified via `scripts/prepare_demo_db.py` (2,519 articles, 8 fact-checks, migrations `001`–`006`).
-- [x] `src/config.py` accepts both JSON arrays and comma-separated `CORS_ORIGINS` strings.
+- [x] `deploy/demo_snapshot.db` verified read-only (`PRAGMA integrity_check` = `ok`, `2,514` articles, `8` fact-check claims).
+- [x] `src/config.py` accepts comma-separated or JSON `CORS_ORIGINS` strings and rejects `*` in production.
 - [x] Zero `ADMIN_API_KEY` exposure in `frontend/dist/assets/*.js`.
 
-## Manual Steps Required in Provider Dashboards (Pending User Execution)
-- [ ] **Push branch to GitHub** (with explicit user authorization).
-- [ ] **Deploy Backend on Render:** Create New Web Service / Blueprint from repo (`render.yaml`), set `ADMIN_API_KEY` (>= 16 chars) and `CORS_ORIGINS=https://<your-app>.vercel.app`.
-- [ ] **Verify Backend Live:** Confirm `GET https://<your-render>.onrender.com/api/v1/health/ready` returns `200` (`ready: true`), and unauthenticated `POST /api/v1/ingestion/refresh` returns `401`.
-- [ ] **Deploy Frontend on Vercel:** Import repo, set Root Directory = `frontend`, set `VITE_API_BASE_URL=https://<your-render>.onrender.com/api/v1`, deploy on Hobby plan.
-- [ ] **Verify End-to-End Integration:** Open `https://<your-app>.vercel.app`, test Dashboard, News Monitor search, Analyze Article ML screening, Evidence Coverage, and SPA page refresh.
+## Manual Dashboard Actions Required
+- [ ] **Vercel Project Settings (`news-lens`):**
+  - Set **Root Directory** to `frontend`.
+  - Set **Framework Preset** to `Vite`.
+  - Set **Node.js Version** to `24.x`.
+  - Add Environment Variable `VITE_API_BASE_URL=https://newslens-api-w81u.onrender.com/api/v1` (Production & Preview).
+- [ ] **Render Environment (`newslens-api`):**
+  - Set `CORS_ORIGINS=https://news-lens-sarvadnya07s-projects.vercel.app,https://news-lens-git-main-sarvadnya07s-projects.vercel.app` (plus any custom domain, comma-separated, no trailing slashes).
+- [ ] **Trigger Redeploy & Verify End-to-End:**
+  - Redeploy Vercel frontend without build cache after setting `VITE_API_BASE_URL`.
+  - Run `python scripts/verify_public_deployment.py --frontend-url https://news-lens-sarvadnya07s-projects.vercel.app --backend-url https://newslens-api-w81u.onrender.com`.
