@@ -186,7 +186,23 @@ jobs:
 
       - name: Launch Services with Docker Compose
         run: |
+          set +e
           docker compose up -d
+          compose_status=$?
+          docker compose ps --all
+          if [ "$compose_status" -ne 0 ]; then
+            echo "::group::API container logs"
+            docker compose logs --no-color --tail=200 api
+            echo "::endgroup::"
+            echo "::group::API container health state"
+            docker inspect newslens-api --format '{{json .State}}' || true
+            docker inspect newslens-api --format '{{json .State.Health}}' || true
+            echo "::endgroup::"
+            echo "::group::Compose service diagnostics"
+            docker compose config
+            echo "::endgroup::"
+            exit "$compose_status"
+          fi
           sleep 10
           docker compose ps
 
