@@ -22,7 +22,13 @@ import {
   Flame,
   CheckCheck,
 } from 'lucide-react';
-import { newsApi } from '../services/api';
+import {
+  clearAdminSessionToken,
+  getErrorMessage,
+  hasAdminSessionToken,
+  newsApi,
+  setAdminSessionToken,
+} from '../services/api';
 import type { ProviderStatusItem, DiagnosticStageItem } from '../types/api';
 import { PageHeader } from '../components/ui/PageHeader';
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton';
@@ -47,8 +53,8 @@ export const IntegrationsPage: React.FC = () => {
   const [expandedDiagnostics, setExpandedDiagnostics] = useState<Record<string, boolean>>({});
   const [activeRefreshProvider, setActiveRefreshProvider] = useState<string | null>(null);
   const [adminKeyInput, setAdminKeyInput] = useState('');
-  const [adminSessionActive] = useState(() => hasAdminSessionToken());
-  const [adminFeedback] = useState(() =>
+  const [adminSessionActive, setAdminSessionActive] = useState(() => hasAdminSessionToken());
+  const [adminFeedback, setAdminFeedback] = useState(() =>
     hasAdminSessionToken()
       ? 'A short-lived admin session is active in this tab.'
       : 'Admin controls are locked. Enter the server ADMIN_API_KEY to enable protected actions.',
@@ -141,6 +147,38 @@ export const IntegrationsPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['articles'] });
     },
   });
+
+  const handleUnlockAdminActions = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const adminKey = adminKeyInput.trim();
+    if (!adminKey) return;
+
+    try {
+      const session = await newsApi.createAdminSession(adminKey);
+      setAdminSessionToken(session.access_token, session.expires_in_seconds);
+      setAdminSessionActive(true);
+      setAdminFeedback('A short-lived admin session is active in this tab.');
+      setAdminKeyInput('');
+      setActionError(null);
+    } catch (error: unknown) {
+      setActionError(getErrorMessage(error, 'Unable to enable administrative actions.'));
+      setAdminFeedback('Administrative access could not be enabled. Verify the key and try again.');
+    }
+  };
+
+  const handleLockAdminActions = async () => {
+    try {
+      if (hasAdminSessionToken()) {
+        await newsApi.revokeAdminSession();
+      }
+    } catch (error: unknown) {
+      setActionError(getErrorMessage(error, 'The server could not confirm session revocation.'));
+    } finally {
+      clearAdminSessionToken();
+      setAdminSessionActive(false);
+      setAdminFeedback('Administrative actions are locked for this tab.');
+    }
+  };
 
   const handleCopyEnvTemplate = () => {
     const template = `# NewsLens India server configuration
