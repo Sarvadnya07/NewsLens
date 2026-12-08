@@ -12,7 +12,10 @@ import sqlite3
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import OptionalDEFAULT_DATABASE = Path(os.environ.get("NEWSLENS_DB_PATH", "data/newslens.db"))
+from typing import Optional
+
+
+DEFAULT_DATABASE = Path(os.environ.get("NEWSLENS_DB_PATH", "data/newslens.db"))
 
 
 def _connect_read_only(path: Path) -> sqlite3.Connection:
