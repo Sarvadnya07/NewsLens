@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DashboardPage } from '../pages/DashboardPage';
@@ -142,6 +142,53 @@ describe('DashboardPage', () => {
     await waitFor(() => {
       expect(screen.getByText('No Top Stories Available')).toBeDefined();
       expect(screen.getByText('Showing 0 of 10 max')).toBeDefined();
+    });
+  });
+
+  it('triggers source refresh on Refresh Sources click and displays feedback', async () => {
+    vi.spyOn(newsApi, 'getDashboardSummary').mockResolvedValue({
+      total_articles: 10,
+      active_sources_count: 3,
+      total_configured_sources: 5,
+      coverage_clusters_count: 2,
+      fact_check_matches_count: 1,
+      top_stories_limit: 10,
+      top_stories_count: 0,
+      recent_articles: [],
+      source_statuses: [],
+      sources_distribution: {},
+      publishers_distribution: {},
+    });
+    const refreshSpy = vi.spyOn(newsApi, 'triggerRefresh').mockResolvedValueOnce({
+      success: true,
+      total_fetched: 25,
+      new_stored: 6,
+      duration_ms: 1200,
+      all_succeeded: true,
+      all_failed: false,
+      summary: {},
+      updated_stored: 0,
+      duplicates_seen: 0,
+      providers: [],
+    });
+
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <DashboardPage />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+
+    const btn = await screen.findByRole('button', { name: 'Refresh Sources' });
+    fireEvent.click(btn);
+
+    await waitFor(() => {
+      expect(refreshSpy).toHaveBeenCalledWith({ source_type: 'all' });
+      expect(
+        screen.getByText('Sources refreshed: 25 items fetched, 6 new articles stored.'),
+      ).toBeDefined();
     });
   });
 });

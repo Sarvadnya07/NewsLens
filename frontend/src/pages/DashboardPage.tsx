@@ -28,10 +28,15 @@ export const DashboardPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'all' | 'gdelt' | 'rss' | 'newsdata'>('all');
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
+  const [refreshNotice, setRefreshNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const {
     data: summary,
     isLoading: isSummaryLoading,
+    isFetching: isSummaryFetching,
     error: summaryError,
     refetch: refetchSummary,
   } = useQuery({
@@ -39,7 +44,7 @@ export const DashboardPage: React.FC = () => {
     queryFn: () => newsApi.getDashboardSummary(),
   });
 
-  const { data: ingestionStatus } = useQuery({
+  const { data: ingestionStatus, refetch: refetchIngestionStatus } = useQuery({
     queryKey: ['ingestionStatus'],
     queryFn: () => newsApi.getIngestionStatus(),
     refetchInterval: 30000,
@@ -48,6 +53,31 @@ export const DashboardPage: React.FC = () => {
   const { data: clusters } = useQuery({
     queryKey: ['coverage', 'clusters'],
     queryFn: () => newsApi.getCoverageClusters(4).catch(() => []),
+  });
+
+  const refreshSourcesMutation = useMutation({
+    mutationFn: () => newsApi.triggerRefresh({ source_type: 'all' }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['ingestionStatus'] });
+      void queryClient.invalidateQueries({ queryKey: ['articles'] });
+      void queryClient.invalidateQueries({ queryKey: ['coverage'] });
+      setRefreshNotice({
+        kind: 'success',
+        text:
+          res.status === 'running'
+            ? 'Source refresh is already running; dashboard telemetry reloaded.'
+            : `Sources refreshed: ${res.total_fetched} items fetched, ${res.new_stored} new articles stored.`,
+      });
+    },
+    onError: (err) => {
+      void refetchSummary();
+      void refetchIngestionStatus();
+      setRefreshNotice({
+        kind: 'error',
+        text: getErrorMessage(err, 'Unable to refresh upstream sources; local telemetry reloaded.'),
+      });
+    },
   });
 
   const screenMutation = useMutation({
@@ -123,17 +153,41 @@ export const DashboardPage: React.FC = () => {
         subtitle="Finite, curated intelligence observatory. Bounded strictly to 10 top stories with verified recency, publisher diversity guarantees, and provenance tracing."
         actions={
           <button
+            type="button"
             onClick={() => {
-              queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-              queryClient.invalidateQueries({ queryKey: ['ingestionStatus'] });
+              setRefreshNotice(null);
+              refreshSourcesMutation.mutate();
             }}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-white dark:bg-[#101C2C] border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/80 shadow-xs cursor-pointer transition-colors"
+            disabled={refreshSourcesMutation.isPending || isSummaryFetching}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-white dark:bg-[#101C2C] border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/80 shadow-xs cursor-pointer transition-colors disabled:opacity-50"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Refresh Sources
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${refreshSourcesMutation.isPending || isSummaryFetching ? 'animate-spin' : ''}`}
+            />
+            {refreshSourcesMutation.isPending ? 'Refreshing Sources...' : 'Refresh Sources'}
           </button>
         }
       />
+
+      {refreshNotice && (
+        <div
+          role={refreshNotice.kind === 'error' ? 'alert' : 'status'}
+          className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 shadow-xs ${
+            refreshNotice.kind === 'error'
+              ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900/60 text-red-800 dark:text-red-200'
+              : 'bg-teal-50 dark:bg-teal-950/30 border-teal-200 dark:border-teal-900/60 text-teal-900 dark:text-teal-200'
+          }`}
+        >
+          <span>{refreshNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setRefreshNotice(null)}
+            className="text-[11px] font-semibold underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Operational Notices (Derived from real provider telemetry) */}
       {(rateLimitedProviders.length > 0 || needsCredentialProviders.length > 0) && (
