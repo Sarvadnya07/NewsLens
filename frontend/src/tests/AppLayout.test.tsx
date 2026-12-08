@@ -12,7 +12,7 @@ const { mockGetHealth, mockTriggerRefresh, mockGetErrorMessage } = vi.hoisted(()
 }));
 
 describe('AppLayout Navigation', () => {
-  it('renders brand identity and investigation desk navigation items', () => {
+  it('renders brand identity and investigation desk navigation items', async () => {
     render(
       <ThemeProvider>
         <QueryClientProvider client={testQueryClient}>
