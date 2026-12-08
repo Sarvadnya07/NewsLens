@@ -114,7 +114,8 @@ describe('IntegrationsPage', () => {
     expect(screen.getByText('Registered Providers')).toBeDefined();
     expect(screen.getByText('The Times of India (National)')).toBeDefined();
     expect(screen.getByText('NewsData.io')).toBeDefined();
-    expect(screen.getByText('NEWSDATA_API_KEY')).toBeDefined();
+    expect(screen.getAllByText('NEWSDATA_API_KEY').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Render Dashboard/i)).toBeDefined();
     expect(screen.getByText('Locked')).toBeDefined();
     expect(screen.queryByText(/sk_live_/i)).toBeNull();
     expect(screen.queryByText(/Bearer [a-zA-Z0-9]/i)).toBeNull();

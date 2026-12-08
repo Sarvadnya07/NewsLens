@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DashboardPage } from '../pages/DashboardPage';
@@ -142,6 +142,47 @@ describe('DashboardPage', () => {
     await waitFor(() => {
       expect(screen.getByText('No Top Stories Available')).toBeDefined();
       expect(screen.getByText('Showing 0 of 10 max')).toBeDefined();
+    });
+  });
+
+  it('triggers refresh on Refresh Sources click and dismisses errors', async () => {
+    vi.spyOn(newsApi, 'getDashboardSummary').mockResolvedValueOnce({
+      total_articles: 10,
+      active_sources_count: 1,
+      total_configured_sources: 1,
+      coverage_clusters_count: 1,
+      fact_check_matches_count: 0,
+      recent_articles: [],
+      source_statuses: [],
+      sources_distribution: {},
+      publishers_distribution: {},
+    });
+    const refreshSpy = vi
+      .spyOn(newsApi, 'triggerRefresh')
+      .mockRejectedValueOnce(new Error('An unexpected internal server error occurred.'));
+
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <DashboardPage />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+
+    const refreshBtn = await screen.findByRole('button', { name: /Refresh Sources/i });
+    fireEvent.click(refreshBtn);
+
+    await waitFor(() => {
+      expect(refreshSpy).toHaveBeenCalledWith({ source_type: 'all' });
+      expect(screen.getByText('An unexpected internal server error occurred.')).toBeDefined();
+    });
+
+    const dismissBtn = screen.getByRole('button', { name: /Dismiss/i });
+    fireEvent.click(dismissBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByText('An unexpected internal server error occurred.')).toBeNull();
     });
   });
 });

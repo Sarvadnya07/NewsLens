@@ -28,6 +28,7 @@ export const DashboardPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'all' | 'gdelt' | 'rss' | 'newsdata'>('all');
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
 
   const {
     data: summary,
@@ -47,11 +48,28 @@ export const DashboardPage: React.FC = () => {
 
   const { data: clusters } = useQuery({
     queryKey: ['coverage', 'clusters'],
-    queryFn: () => newsApi.getCoverageClusters(4).catch(() => []),
+    queryFn: () => newsApi.getCoverageClusters(5).catch(() => []),
   });
 
   const screenMutation = useMutation({
     mutationFn: (text: string) => newsApi.analyzeArticle({ text }),
+  });
+
+  const refreshMutation = useMutation({
+    mutationFn: () => newsApi.triggerRefresh({ source_type: 'all' }),
+    onMutate: () => {
+      setRefreshError(null);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['ingestionStatus'] });
+      void queryClient.invalidateQueries({ queryKey: ['coverage'] });
+      void queryClient.invalidateQueries({ queryKey: ['integrations-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['articles'] });
+    },
+    onError: (err) => {
+      setRefreshError(getErrorMessage(err, 'Unable to refresh sources.'));
+    },
   });
 
   const handleImageError = (articleId: string) => {
@@ -123,32 +141,62 @@ export const DashboardPage: React.FC = () => {
         subtitle="Finite, curated intelligence observatory. Bounded strictly to 10 top stories with verified recency, publisher diversity guarantees, and provenance tracing."
         actions={
           <button
-            onClick={() => {
-              queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-              queryClient.invalidateQueries({ queryKey: ['ingestionStatus'] });
-            }}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-white dark:bg-[#101C2C] border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/80 shadow-xs cursor-pointer transition-colors"
+            onClick={() => refreshMutation.mutate()}
+            disabled={refreshMutation.isPending}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-white dark:bg-[#101C2C] border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/80 disabled:opacity-60 shadow-xs cursor-pointer transition-colors"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Refresh Sources
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshMutation.isPending ? 'animate-spin' : ''}`} />
+            {refreshMutation.isPending ? 'Refreshing...' : 'Refresh Sources'}
           </button>
         }
       />
+
+      {refreshError && (
+        <div
+          role="alert"
+          className="p-3.5 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-xl text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-3 shadow-xs"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+            <span className="truncate">{refreshError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRefreshError(null)}
+            className="px-2.5 py-1 rounded-md border border-red-300 dark:border-red-800 bg-white dark:bg-red-950/50 text-red-700 dark:text-red-200 hover:bg-red-100 dark:hover:bg-red-900/50 font-semibold shrink-0 cursor-pointer transition-colors"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Operational Notices (Derived from real provider telemetry) */}
       {(rateLimitedProviders.length > 0 || needsCredentialProviders.length > 0) && (
         <div className="p-3.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-start gap-3 shadow-xs">
           <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <span className="font-bold">Operational Notice:</span>
-            {rateLimitedProviders.length > 0 && (
-              <p>
-                Provider rate-limits detected on: {rateLimitedProviders.map((p) => p.provider_name).join(', ')}. Ingestion has entered safe exponential backoff.
-              </p>
-            )}
+            {rateLimitedProviders.map((p) => {
+              const remaining = Math.max(0, Math.round(p.cooldown_remaining_seconds ?? 0));
+              const lastAttempt = p.last_attempt_at
+                ? new Date(p.last_attempt_at).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : 'Unknown';
+              return (
+                <p key={p.provider_id}>
+                  <strong>{p.provider_name}</strong> ({p.error_category || 'rate_limited'}) &mdash; Last failure: {lastAttempt}.{' '}
+                  {remaining > 0
+                    ? `Cooldown active (${remaining}s remaining; retry deferred until cooldown expires).`
+                    : 'Cooldown elapsed (eligible for retry).'}
+                </p>
+              );
+            })}
             {needsCredentialProviders.length > 0 && (
               <p>
-                Pending API keys for: {needsCredentialProviders.map((p) => p.provider_name).join(', ')}. Configure in Integrations to enable full upstream streams.
+                <strong>Configuration required</strong> for: {needsCredentialProviders.map((p) => p.provider_name).join(', ')}. Set{' '}
+                <code>NEWSDATA_API_KEY</code> in the backend hosting environment (e.g., Render) to enable full upstream streams.
               </p>
             )}
           </div>
@@ -481,30 +529,44 @@ export const DashboardPage: React.FC = () => {
                   </p>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                    {clusters.map((cluster: any, idx: number) => (
-                      <div
-                        key={idx}
-                        className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-lg border border-slate-200 dark:border-slate-800 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[200px]">
-                            {cluster.topic || cluster.title || `Cluster #${idx + 1}`}
-                          </span>
-                          <span className="text-[10px] px-2 py-0.5 rounded bg-purple-50 dark:bg-purple-950 text-purple-700 dark:text-purple-300 font-bold border border-purple-200 dark:border-purple-800">
-                            {cluster.article_count || cluster.articles?.length || 2} articles
-                          </span>
+                    {clusters.slice(0, 4).map((cluster, idx: number) => {
+                      const clusterTitle =
+                        cluster.primary_article?.title || `Cluster #${idx + 1}`;
+                      const articleCount =
+                        cluster.total_coverage_count ??
+                        1 + (cluster.related_articles?.length ?? 0);
+                      const publisherCount = cluster.publishers?.length ?? 1;
+                      const evidenceHref = cluster.primary_article?.id
+                        ? `/evidence?article_id=${encodeURIComponent(cluster.primary_article.id)}`
+                        : '/evidence';
+
+                      return (
+                        <div
+                          key={cluster.primary_article?.id || idx}
+                          className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-lg border border-slate-200 dark:border-slate-800 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[200px]">
+                              {clusterTitle}
+                            </span>
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-purple-50 dark:bg-purple-950 text-purple-700 dark:text-purple-300 font-bold border border-purple-200 dark:border-purple-800 shrink-0">
+                              {articleCount} {articleCount === 1 ? 'article' : 'articles'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                            <span>
+                              {publisherCount} distinct {publisherCount === 1 ? 'publisher' : 'publishers'}
+                            </span>
+                            <Link
+                              to={evidenceHref}
+                              className="text-teal-600 dark:text-teal-400 font-medium hover:underline"
+                            >
+                              Graph View →
+                            </Link>
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
-                          <span>{cluster.publishers_count || 2} distinct publishers</span>
-                          <Link
-                            to="/evidence"
-                            className="text-teal-600 dark:text-teal-400 font-medium hover:underline"
-                          >
-                            Graph View →
-                          </Link>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

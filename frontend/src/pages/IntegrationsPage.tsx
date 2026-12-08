@@ -394,9 +394,9 @@ AMAR_UJALA_RSS_ENABLED=true`;
         <div className="flex items-start gap-3">
           <KeyRound className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
           <div>
-            <h4 className="font-semibold text-slate-900 dark:text-slate-100">Centralized Credentials & Diagnostics</h4>
+            <h4 className="font-semibold text-slate-900 dark:text-slate-100">Centralized Credentials &amp; Diagnostics</h4>
             <p className="text-xs text-teal-800 dark:text-teal-300 mt-0.5 leading-relaxed">
-              NewsLens runs independent 13-stage diagnostic pipelines for all news aggregators. Use <strong>Reachability Diagnostic</strong> to check DNS, TLS, and HTTP response without credit consumption, or <strong>Ingestion Test</strong> to verify end-to-end normalization and SQLite persistence.
+              NewsLens runs 13-stage diagnostic pipelines for all news providers. Use <strong>Reachability Diagnostic</strong> for a safe network check (DNS &amp; TLS; 0 NewsData.io API credits consumed, or a shared rate-gated probe for keyless GDELT), or <strong>Ingestion Test</strong> to verify authenticated API access (1 NewsData.io credit), normalization, and SQLite persistence.
             </p>
           </div>
         </div>
@@ -472,8 +472,18 @@ AMAR_UJALA_RSS_ENABLED=true`;
       </section>
 
       {actionError && (
-        <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
-          {actionError}
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 flex items-center justify-between gap-3"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="px-2 py-1 rounded border border-rose-300 bg-white text-rose-700 hover:bg-rose-100 font-semibold shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -553,12 +563,26 @@ AMAR_UJALA_RSS_ENABLED=true`;
                       {provider.source_type}
                     </span>
                   </div>
-                  {provider.requires_api_key && (
+                  {provider.requires_api_key ? (
+                    <>
+                      <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                        <span>Key Variable:</span>
+                        <code className="text-[11px] text-teal-600 dark:text-teal-400 font-mono bg-teal-50 dark:bg-teal-950/40 px-1 py-0.5 rounded border border-teal-200 dark:border-teal-900">
+                          {provider.env_key_name || 'N/A'}
+                        </code>
+                      </div>
+                      {!provider.is_configured && (
+                        <div className="p-2 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-[11px] text-amber-900 dark:text-amber-200 leading-snug">
+                          Configure <code>{provider.env_key_name || 'NEWSDATA_API_KEY'}</code> in your backend server environment (e.g., Render Dashboard &rarr; Environment) and redeploy. Never place API keys in frontend config.
+                        </div>
+                      )}
+                    </>
+                  ) : (
                     <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-                      <span>Key Variable:</span>
-                      <code className="text-[11px] text-teal-600 dark:text-teal-400 font-mono bg-teal-50 dark:bg-teal-950/40 px-1 py-0.5 rounded border border-teal-200 dark:border-teal-900">
-                        {provider.env_key_name || 'N/A'}
-                      </code>
+                      <span>Access Mode:</span>
+                      <span className="font-medium text-slate-700 dark:text-slate-300">
+                        Keyless (Rate-Limited)
+                      </span>
                     </div>
                   )}
                   {provider.last_attempt_at && (
@@ -766,7 +790,7 @@ AMAR_UJALA_RSS_ENABLED=true`;
                         onClick={() => testMutation.mutate(provider.id)}
                         disabled={isTesting || isDiagnosing || !provider.is_configured}
                         className="px-2 py-1.5 bg-white dark:bg-[#101C2C] border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-800 dark:text-slate-200 rounded text-xs font-semibold shadow-xs transition-colors flex items-center gap-1 cursor-pointer"
-                        title="Run safe network & HTTP reachability check (no credit consumption)"
+                        title="Run safe network reachability check (0 NewsData.io credits consumed)"
                       >
                         {isTesting ? (
                           <RefreshCw className="w-3 h-3 animate-spin text-teal-600" />

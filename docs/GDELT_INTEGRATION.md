@@ -31,10 +31,13 @@ Empirical network probing revealed two distinct structural characteristics of th
 NewsLens implements a durable, multi-tier defense system for GDELT:
 
 ```
-[ Ingestion Request ]
+[ Ingestion / Diagnostic Request ]
         │
         ▼
-[ Durable Rate Gate (SQLite) ] ── (Last call < 6.0s ago?) ──► [ Wait / Block ]
+[ In-Flight Coalescing & Query Cache (300s TTL) ] ── (Hit?) ──► [ Return Cached (0 calls) ]
+        │ (Cache miss)
+        ▼
+[ Durable Rate Gate (SQLite) ] ── (Last call < 15.0s ago?) ──► [ Wait / Block ]
         │ (Passed pacing check)
         ▼
 [ Circuit Breaker Check ] ───── (Circuit OPEN?) ───────────► [ Reject Fast (429) ]
@@ -46,26 +49,30 @@ NewsLens implements a durable, multi-tier defense system for GDELT:
   • Headers: Accept: application/json, User-Agent: NewsLensIndia/0.1
         │
         ▼
-[ HTTP 200 Received? ]
-  ├── YES ──► [ Normalize Articles ] ──► [ Upsert SQLite ] ──► [ Update Source Status ]
-  └── NO (429/5xx) ──► [ Trip Circuit (30s Cooldown) ] ──► [ Record Failure Telemetry ]
+[ HTTP 200 JSON Received? ]
+  ├── YES ──► [ Normalize Articles ] ──► [ Upsert SQLite ] ──► [ Reset Failures ]
+  └── NO (429 / Plain-Text Rate Limit / 5xx) ──► [ Progressive Cooldown (60s..1800s + jitter) ] ──► [ Record Telemetry ]
 ```
 
 ### 3.1 Hardened Configuration Settings
 In `src/config.py`:
 - `GDELT_ENABLED = True`
-- `GDELT_MIN_INTERVAL_SECONDS = 6.0` (Enforces 1.0s buffer above GDELT's 5s window)
+- `GDELT_MIN_INTERVAL_SECONDS = 15.0` (Conservative pacing across shared/NATed egress IPs)
 - `GDELT_REQUEST_TIMEOUT = 25.0` (Safely encompasses the 15.5s round trip)
-- `GDELT_CIRCUIT_COOLDOWN_SECONDS = 30.0` (Backs off immediately upon 429 without aggressive retries)
-- `GDELT_MAX_COOLDOWN_SECONDS = 900.0`
+- `GDELT_CIRCUIT_COOLDOWN_SECONDS = 60.0` (Initial cooldown on HTTP 429 or plain-text rate-limit response)
+- `GDELT_MAX_COOLDOWN_SECONDS = 1800.0` (30-minute cap for progressive exponential cooldown with jitter)
+- `GDELT_QUERY_CACHE_TTL_SECONDS = 300.0`
 - `GDELT_FAILURE_THRESHOLD = 2`
+
+### 3.2 Shared-SQLite Rate-Gate Scope & Multi-Tenant Limitation
+All outbound GDELT calls — both ingestion (`GdeltClient.fetch_articles()`) and diagnostics (`GdeltClient.probe()` invoked by `ProviderDiagnosticsRunner`) — share the same SQLite-backed `RateGate` (`provider_runtime_state`). However, on shared-egress platforms (such as Render Free) or multi-instance deployments without a shared SQLite volume, other tenants or instances sharing the same public IP can still trigger upstream 429s; progressive exponential cooldown (`60s` doubling up to `1800s` with jitter) isolates NewsLens from retry storms in those cases.
 
 ---
 
 ## 4. Query Deduplication & Normalization
 
 - **Deduplication Key**: Generated from `MD5(canonical_url)`.
-- **Query Caching**: Memory cache with 120s TTL caches identical queries (`keyword + timespan + max_records`) to prevent repeat upstream dispatch during concurrent user queries.
+- **Query Caching & Coalescing**: Memory cache with 300s TTL (`GDELT_QUERY_CACHE_TTL_SECONDS`) and in-flight query coalescing deduplicate identical concurrent or repeated queries (`query + timespan + max_records`) before touching the network.
 - **Normalization Rules**:
   - GDELT dates formatted as `YYYYMMDDTHHMMSSZ` are parsed into ISO-8601 UTC strings.
   - Missing titles default to clean domain-based fallback titles.

@@ -679,7 +679,7 @@ class DatabaseManager:
                     pass
             now_iso = datetime.now(timezone.utc).isoformat()
             cursor.execute(
-                "UPDATE provider_runtime_state SET circuit_state = CASE WHEN circuit_state = 'open' THEN 'half_open' ELSE circuit_state END, consecutive_failures = 0, last_request_at = ?, last_outcome = NULL WHERE provider_id = ?",
+                "UPDATE provider_runtime_state SET circuit_state = CASE WHEN circuit_state = 'open' THEN 'half_open' ELSE circuit_state END, last_request_at = ?, last_outcome = NULL WHERE provider_id = ?",
                 (now_iso, provider_id),
             )
             conn.commit()
@@ -827,7 +827,7 @@ class DatabaseManager:
                         pass
                 return False
             cursor.execute(
-                "INSERT INTO ingestion_runs (execution_id, scope, trigger, started_at, stale_after_at) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO ingestion_runs (execution_id, scope, trigger, status, started_at, stale_after_at) VALUES (?, ?, ?, 'running', ?, ?)",
                 (
                     execution_id,
                     scope,
