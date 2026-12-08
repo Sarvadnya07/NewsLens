@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { newsApi } from '../services/api';
+import { newsApi, getErrorMessage } from '../services/api';
 import type { Article } from '../types/api';
 import { sanitizeUrl } from '../utils/security';
 import {
@@ -73,11 +73,18 @@ export const DashboardPage: React.FC = () => {
   }
 
   if (summaryError || !summary) {
+    const syncMessage = getErrorMessage(
+      summaryError,
+      'Unable to reach the FastAPI intelligence service. If the backend just spun up from idle sleep, retry in a few seconds.',
+    );
     return (
       <ErrorState
         title="Observatory Synchronization Failure"
-        message="Unable to connect to the FastAPI intelligence service. Ensure the backend server is running and database is available."
-        onRetry={() => refetchSummary()}
+        message={syncMessage}
+        onRetry={() => {
+          void queryClient.invalidateQueries({ queryKey: ['health-ready'] });
+          void refetchSummary();
+        }}
       />
     );
   }

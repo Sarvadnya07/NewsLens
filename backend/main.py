@@ -70,7 +70,10 @@ logger = logging.getLogger(__name__)
 
 OPENAPI_TAGS = [
     {"name": "Health", "description": "Liveness and readiness probes."},
-    {"name": "Administration", "description": "Short-lived operator sessions for privileged actions."},
+    {
+        "name": "Administration",
+        "description": "Short-lived operator sessions for privileged actions.",
+    },
     {"name": "Dashboard", "description": "Aggregated operational metrics for the Overview page."},
     {"name": "Articles", "description": "Paginated article queries and manual submissions."},
     {"name": "Analysis", "description": "ML linguistic screening and evidence matching."},
