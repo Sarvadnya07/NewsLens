@@ -14,6 +14,7 @@ Validates:
 from __future__ import annotations
 
 import ipaddress
+import secrets
 import socket
 from unittest.mock import MagicMock, patch
 
@@ -259,7 +260,7 @@ def test_admin_access_in_production_rejects_invalid_key():
     mock_req.client.host = "203.0.113.1"
 
     with patch.object(settings, "APP_ENV", "production"):
-        with patch.object(settings, "ADMIN_API_KEY", "secret-production-admin-key-12345"):
+        with patch.object(settings, "ADMIN_API_KEY", secrets.token_urlsafe(32)):
             with pytest.raises(Exception) as exc_info:
                 verify_admin_access(mock_req, x_admin_key="wrong-key-value")
             assert getattr(exc_info.value, "status_code", None) == 401
@@ -267,7 +268,7 @@ def test_admin_access_in_production_rejects_invalid_key():
 
 def test_admin_access_in_production_succeeds_with_correct_key():
     """In production, constant-time match allows access."""
-    valid_key = "secret-production-admin-key-12345"
+    valid_key = secrets.token_urlsafe(32)
     mock_req = MagicMock()
     mock_req.headers = {"X-Admin-Key": valid_key}
     mock_req.client.host = "203.0.113.1"
@@ -284,7 +285,7 @@ def test_ingestion_access_in_production_strictly_enforces_admin():
     mock_req.client.host = "203.0.113.1"
 
     with patch.object(settings, "APP_ENV", "production"):
-        with patch.object(settings, "ADMIN_API_KEY", "prod-key-12345678"):
+        with patch.object(settings, "ADMIN_API_KEY", secrets.token_urlsafe(32)):
             with patch.object(settings, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False):
                 with pytest.raises(Exception) as exc_info:
                     verify_ingestion_access(mock_req, x_admin_key=None)
