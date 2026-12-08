@@ -302,6 +302,59 @@ export const newsApi = {
     return res.data.data;
   },
 
+  getStoryIntelligence: async (params?: {
+    limit?: number;
+    cluster_id?: string;
+    relationship?: string;
+    publisher?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const res = await api.get<APIResponse<import('../types/api').StoryIntelligenceResponse>>('/coverage/stories', {
+      params,
+    });
+    return res.data.data;
+  },
+
+  getTopicIntelligence: async (params?: {
+    limit?: number;
+    recent_days?: number;
+    baseline_days?: number;
+    status?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const res = await api.get<APIResponse<import('../types/api').TopicIntelligenceResponse>>('/coverage/topics', {
+      params,
+    });
+    return res.data.data;
+  },
+
+  getTopicDetail: async (topicId: string) => {
+    const res = await api.get<APIResponse<import('../types/api').TopicProfile>>(`/coverage/topics/${encodeURIComponent(topicId)}`);
+    return res.data.data;
+  },
+
+  createInvestigation: async (payload: import('../types/api').CreateInvestigationRequest) => {
+    const res = await api.post<APIResponse<import('../types/api').AdvancedInvestigationDossier>>('/coverage/investigations', payload);
+    return res.data.data;
+  },
+
+  getInvestigationById: async (investigationId: string) => {
+    const res = await api.get<APIResponse<import('../types/api').AdvancedInvestigationDossier>>(
+      `/coverage/investigations/${encodeURIComponent(investigationId)}`,
+    );
+    return res.data.data;
+  },
+
+  exportInvestigationFile: async (investigationId: string, format: 'json' | 'csv' | 'pdf') => {
+    const res = await api.get(`/coverage/investigations/${encodeURIComponent(investigationId)}/export`, {
+      params: { format },
+      responseType: 'blob',
+    });
+    return res.data as Blob;
+  },
+
   // Ingestion
   triggerRefresh: async (params?: IngestionRefreshParams) => {
     const res = await api.post<APIResponse<IngestionRefreshResponse>>('/ingestion/refresh', params || {}, {

@@ -523,3 +523,97 @@ export interface IntegrationRefreshResult {
   duration_ms: number;
   error_message?: string | null;
 }
+
+export interface StoryMemberItem {
+  article: Article;
+  is_primary: boolean;
+  similarity: number;
+  title_similarity: number;
+  description_similarity?: number | null;
+  keyword_overlap: number;
+  relationship: string;
+  relationship_confidence: number;
+  is_deterministic_fact: boolean;
+  evidence: string[];
+  wire_agency?: string | null;
+}
+
+export interface StoryClusterV2 {
+  cluster_id: string;
+  canonical_title: string;
+  summary: string;
+  primary_article: Article;
+  members: StoryMemberItem[];
+  publishers: string[];
+  total_article_count: number;
+  distinct_publisher_count: number;
+  identifiable_origin_count: number;
+  unknown_publisher_count: number;
+  suspected_syndicated_groups: Array<Record<string, any>>;
+  first_observed_at?: string | null;
+  latest_observed_at?: string | null;
+  timeline: Array<Record<string, any>>;
+  publisher_participation: Array<Record<string, any>>;
+  explanation: string;
+}
+
+export interface StoryIntelligenceResponse {
+  items: StoryClusterV2[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface TopicProfile {
+  topic_id: string;
+  name: string;
+  normalized_slug: string;
+  keywords: string[];
+  entities: string[];
+  article_ids: string[];
+  story_cluster_ids: string[];
+  publishers: string[];
+  total_articles: number;
+  unique_story_count: number;
+  distinct_publishers: number;
+  first_observed_at?: string | null;
+  latest_observed_at?: string | null;
+  activity_timeline: Array<Record<string, any>>;
+  publisher_timeline: Array<Record<string, any>>;
+  spike_analysis: Record<string, any>;
+  emerging_status: string;
+  related_topics: Array<Record<string, any>>;
+}
+
+export interface TopicIntelligenceResponse {
+  items: TopicProfile[];
+  total: number;
+  page: number;
+  page_size: number;
+  spikes: Array<Record<string, any>>;
+  emerging_candidates: Array<Record<string, any>>;
+  methodology: string;
+}
+
+export interface CreateInvestigationRequest {
+  source_type: 'article' | 'story' | 'topic';
+  source_id?: string | null;
+}
+
+export interface AdvancedInvestigationDossier {
+  schema_version: string;
+  investigation_id: string;
+  source_type: string;
+  source_id: string;
+  created_at: string;
+  generated_at: string;
+  executive_overview: Record<string, any>;
+  story_context: Record<string, any>;
+  chronological_timeline: Array<Record<string, any>>;
+  publisher_analysis: Record<string, any>;
+  evidence_and_fact_checks: Record<string, any>;
+  source_provenance: Record<string, any>;
+  topic_context: Record<string, any>;
+  ml_screening: Record<string, any>;
+  methodology_and_limitations: Record<string, any>;
+}
