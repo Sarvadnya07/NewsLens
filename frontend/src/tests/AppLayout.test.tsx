@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
-import { ThemeProvider } from '../context';
-import { newsApi } from '../services/api';
 import { AppLayout } from '../components/layout/AppLayout';
 import { ThemeProvider } from '../context';
 import { newsApi } from '../services/api';
