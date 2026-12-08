@@ -78,4 +78,43 @@ describe('AppLayout', () => {
         document.documentElement.getAttribute('data-theme') === 'dark',
     ).toBe(true);
   });
+
+  it('distinguishes database unavailable and ml model unavailable readiness states', async () => {
+    vi.spyOn(newsApi, 'getHealth').mockResolvedValueOnce({
+      ready: false,
+      database: 'unreachable',
+      ml_model: 'loaded',
+      fact_checks_indexed: 0,
+      retriever: 'empty',
+    });
+
+    renderLayout();
+    expect(await screen.findByText('Database unavailable')).toBeDefined();
+
+    vi.spyOn(newsApi, 'getHealth').mockResolvedValueOnce({
+      ready: false,
+      database: 'connected',
+      ml_model: 'uninitialized',
+      fact_checks_indexed: 8,
+      retriever: 'ready',
+    });
+
+    renderLayout();
+    expect(await screen.findByText('ML model unavailable')).toBeDefined();
+  });
+
+  it('shows Backend offline on error and Connection restored after explicit retry succeeds', async () => {
+    const healthSpy = vi
+      .spyOn(newsApi, 'getHealth')
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockResolvedValueOnce(readyStatus);
+
+    renderLayout();
+
+    const offlineBtn = await screen.findByRole('button', { name: /Backend offline/ });
+    fireEvent.click(offlineBtn);
+
+    expect(await screen.findByText('Connection restored')).toBeDefined();
+    expect(healthSpy).toHaveBeenCalledTimes(2);
+  });
 });
