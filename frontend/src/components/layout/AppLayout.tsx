@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { newsApi } from '../../services/api';
+import { getErrorMessage, newsApi } from '../../services/api';
 import { NewsLensLogo } from '../ui/NewsLensLogo';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { GlobalSearchModal } from '../ui/GlobalSearchModal';
@@ -87,11 +87,12 @@ export const AppLayout: React.FC = () => {
   }, []);
 
   // Real backend health state check
-  const { data: health, isError: isHealthError } = useQuery({
+  const healthQuery = useQuery({
     queryKey: ['health-ready'],
     queryFn: () => newsApi.getHealth().catch(() => null),
     refetchInterval: 30000,
   });
+  const { data: health, isError: isHealthError } = healthQuery;
 
   const syncMutation = useMutation({
     mutationFn: () => newsApi.triggerRefresh(),
