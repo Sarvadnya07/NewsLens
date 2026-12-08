@@ -186,6 +186,12 @@ jobs:
 
       - name: Launch Services with Docker Compose
         run: |
+          # Use production security defaults with a one-run, non-persistent key.
+          # This runner is isolated; never reuse or print this credential.
+          export APP_ENV=production
+          export APP_DEBUG=false
+          export REQUIRE_ADMIN_AUTH_FOR_INGESTION=true
+          export ADMIN_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
           set +e
           docker compose up -d
           compose_status=$?
