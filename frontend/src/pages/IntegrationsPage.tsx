@@ -157,8 +157,9 @@ export const IntegrationsPage: React.FC = () => {
     try {
       const session = await newsApi.createAdminSession(adminKey);
       setAdminSessionToken(session.access_token, session.expires_in_seconds);
-      setAdminSessionActive(hasAdminSessionToken());
-      setAdminFeedback('A short-lived admin session is active in this tab.');
+      setAdminSessionActive(true);
+      const expiresInMinutes = Math.max(1, Math.ceil(session.expires_in_seconds / 60));
+      setAdminFeedback(`Temporary admin session active for ${expiresInMinutes} minutes.`);
       setAdminKeyInput('');
     } catch (error: unknown) {
       setActionError(getErrorMessage(error, 'Unable to enable admin actions.'));
@@ -181,7 +182,7 @@ export const IntegrationsPage: React.FC = () => {
       setAdminKeyInput('');
       setAdminFeedback(
         revoked
-          ? 'Admin session revoked. Admin actions are locked.'
+          ? 'Temporary admin session revoked and cleared from this tab.'
           : 'Admin token cleared locally. Server-side revocation could not be confirmed; the token will expire automatically.',
       );
     }
