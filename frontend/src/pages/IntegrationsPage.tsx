@@ -47,8 +47,8 @@ export const IntegrationsPage: React.FC = () => {
   const [expandedDiagnostics, setExpandedDiagnostics] = useState<Record<string, boolean>>({});
   const [activeRefreshProvider, setActiveRefreshProvider] = useState<string | null>(null);
   const [adminKeyInput, setAdminKeyInput] = useState('');
-  const [adminSessionActive, setAdminSessionActive] = useState(() => hasAdminSessionToken());
-  const [adminFeedback, setAdminFeedback] = useState(() =>
+  const [adminSessionActive] = useState(() => hasAdminSessionToken());
+  const [adminFeedback] = useState(() =>
     hasAdminSessionToken()
       ? 'A short-lived admin session is active in this tab.'
       : 'Admin controls are locked. Enter the server ADMIN_API_KEY to enable protected actions.',

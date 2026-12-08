@@ -5,8 +5,10 @@
 ### 1.1 Triggering a Full Sync
 To perform a complete routine synchronization across all enabled and configured providers (RSS, GDELT, NewsData.io):
 ```bash
+read -rsp "NewsLens admin key: " NEWSLENS_ADMIN_API_KEY; export NEWSLENS_ADMIN_API_KEY; echo
 curl -X POST http://localhost:8000/api/v1/ingestion/refresh \
-  -H "X-Admin-Key: dev-admin-secret"
+  -H "X-Admin-Key: ${NEWSLENS_ADMIN_API_KEY}"
+unset NEWSLENS_ADMIN_API_KEY
 ```
 Or use the **"Sync Now"** button on the `IntegrationsPage` UI.
 
@@ -31,8 +33,10 @@ Access `GET /api/v1/integrations` or visit the **API Integration Manager** in th
 - **Action**:
   1. Run diagnostic probe:
      ```bash
+     read -rsp "NewsLens admin key: " NEWSLENS_ADMIN_API_KEY; export NEWSLENS_ADMIN_API_KEY; echo
      curl -X POST http://localhost:8000/api/v1/integrations/gdelt_doc_api/diagnose \
-       -H "X-Admin-Key: dev-admin-secret"
+       -H "X-Admin-Key: ${NEWSLENS_ADMIN_API_KEY}"
+     unset NEWSLENS_ADMIN_API_KEY
      ```
   2. Check stage 4 (`tcp_tls_connection`) latency. If latency exceeds 10s, ensure `GDELT_REQUEST_TIMEOUT=25.0` is configured in `.env`.
 

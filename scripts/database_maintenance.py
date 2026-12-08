@@ -7,11 +7,11 @@ WAL data. Restore must be run while the API process is stopped.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import os
+from pathlib import Path
 import sqlite3
 import tempfile
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Optional
 
 
