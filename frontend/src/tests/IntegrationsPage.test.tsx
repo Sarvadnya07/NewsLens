@@ -144,6 +144,7 @@ describe('IntegrationsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enable admin actions' }));
 
     expect(mockCreateAdminSession).toHaveBeenCalledWith('test-admin-secret-value');
+    await screen.findByText(/Temporary admin session active for 15 minutes/);
     expect(mockSetAdminSessionToken).toHaveBeenCalledWith('temporary-session-token', 900);
     expect((keyInput as HTMLInputElement).value).toBe('');
     expect(await screen.findByText(/Temporary admin session active for 15 minutes/)).toBeDefined();
@@ -152,6 +153,7 @@ describe('IntegrationsPage', () => {
     ).toBeDefined();
 
     fireEvent.click(screen.getByRole('button', { name: 'Lock' }));
+    await screen.findByText(/Temporary admin session revoked and cleared from this tab/);
     expect(mockRevokeAdminSession).toHaveBeenCalledTimes(1);
     expect(mockClearAdminSessionToken).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Locked')).toBeDefined();
