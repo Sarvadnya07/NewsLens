@@ -812,22 +812,28 @@ class DatabaseManager:
         with self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT status, stale_after_at FROM ingestion_runs WHERE scope = ? AND status IN ('running', 'abandoned')",
+                "SELECT execution_id, status, stale_after_at FROM ingestion_runs WHERE scope = ? AND status IN ('running', 'abandoned')",
                 (scope,),
             )
             row = cursor.fetchone()
             if row:
-                if row[1]:
+                expired = False
+                if row[2]:
                     try:
                         if datetime.now(timezone.utc) > datetime.fromisoformat(
-                            row[1].replace("Z", "+00:00")
+                            str(row[2]).replace("Z", "+00:00")
                         ):
-                            return True
+                            expired = True
                     except Exception:
-                        pass
-                return False
+                        expired = False
+                if not expired:
+                    return False
+                cursor.execute(
+                    "UPDATE ingestion_runs SET status = 'interrupted' WHERE execution_id = ?",
+                    (row[0],),
+                )
             cursor.execute(
-                "INSERT INTO ingestion_runs (execution_id, scope, trigger, started_at, stale_after_at) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO ingestion_runs (execution_id, scope, trigger, status, started_at, stale_after_at) VALUES (?, ?, ?, 'running', ?, ?)",
                 (
                     execution_id,
                     scope,
@@ -843,15 +849,47 @@ class DatabaseManager:
 
     def finish_ingestion_run(self, execution: Any) -> None:
         """Finish an ingestion run."""
+        detail_payload = json.dumps(execution.to_dict())
+        finished_iso = (
+            getattr(execution, "finished_at", None) or datetime.now(timezone.utc).isoformat()
+        )
+        duration_ms = float(getattr(execution, "duration_ms", 0.0) or 0.0)
         with self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "UPDATE ingestion_runs SET status = ?, duration_seconds = (strftime('%s', 'now') - strftime('%s', started_at)), detail = ?, articles_inserted = ?, articles_received = ? WHERE execution_id = ?",
+                """
+                UPDATE ingestion_runs
+                SET status = ?,
+                    finished_at = ?,
+                    duration_ms = ?,
+                    duration_seconds = ?,
+                    detail = ?,
+                    detail_json = ?,
+                    providers_attempted = ?,
+                    providers_failed = ?,
+                    articles_inserted = ?,
+                    articles_received = ?,
+                    articles_updated = ?,
+                    articles_duplicate = ?,
+                    articles_invalid = ?,
+                    message = ?
+                WHERE execution_id = ?
+                """,
                 (
                     execution.status.value,
-                    json.dumps(execution.to_dict()),
-                    execution.total_inserted,
-                    execution.total_received,
+                    finished_iso,
+                    duration_ms,
+                    round(duration_ms / 1000.0, 3),
+                    detail_payload,
+                    detail_payload,
+                    int(getattr(execution, "providers_attempted", 0) or 0),
+                    int(getattr(execution, "providers_failed", 0) or 0),
+                    int(getattr(execution, "total_inserted", 0) or 0),
+                    int(getattr(execution, "total_received", 0) or 0),
+                    int(getattr(execution, "total_updated", 0) or 0),
+                    int(getattr(execution, "total_duplicate", 0) or 0),
+                    int(getattr(execution, "total_invalid", 0) or 0),
+                    getattr(execution, "message", None),
                     execution.execution_id,
                 ),
             )

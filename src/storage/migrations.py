@@ -565,6 +565,27 @@ def _migration_007_add_story_topic_dossier_tables(conn: sqlite3.Connection) -> N
         "CREATE INDEX IF NOT EXISTS idx_inv_source ON investigations(source_type, source_id)"
     )
 
+    # Ensure legacy/demo ingestion_runs tables have all columns required by orchestrator & API
+    if _table_exists(conn, "ingestion_runs"):
+        ing_cols = _get_table_columns(conn, "ingestion_runs")
+        missing_ing_cols = [
+            ("stale_after_at", "TEXT"),
+            ("duration_seconds", "REAL"),
+            ("detail", "TEXT"),
+            ("finished_at", "TEXT"),
+            ("duration_ms", "REAL DEFAULT 0.0"),
+            ("providers_attempted", "INTEGER DEFAULT 0"),
+            ("providers_failed", "INTEGER DEFAULT 0"),
+            ("articles_updated", "INTEGER DEFAULT 0"),
+            ("articles_duplicate", "INTEGER DEFAULT 0"),
+            ("articles_invalid", "INTEGER DEFAULT 0"),
+            ("message", "TEXT"),
+            ("detail_json", "TEXT"),
+        ]
+        for col_name, col_def in missing_ing_cols:
+            if col_name not in ing_cols:
+                cursor.execute(f"ALTER TABLE ingestion_runs ADD COLUMN {col_name} {col_def}")
+
 
 MIGRATION_REGISTRY: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_add_origin_and_telemetry", _migration_001_add_origin_and_telemetry),

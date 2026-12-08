@@ -168,6 +168,49 @@ def test_legacy_schema_is_upgraded_and_indexed(tmp_path):
     assert any("idx_articles_effective_date" in step for step in plan), plan
 
 
+def test_legacy_ingestion_runs_table_upgrades_and_claims(tmp_path):
+    path = tmp_path / "legacy_runs.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE articles (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL,
+            publisher TEXT NOT NULL, published_at TEXT, ingested_at TEXT NOT NULL,
+            source_type TEXT NOT NULL, summary TEXT, language TEXT, country TEXT,
+            query TEXT, raw_metadata TEXT
+        );
+        CREATE TABLE source_status (
+            source_name TEXT PRIMARY KEY, source_type TEXT NOT NULL,
+            last_refresh_at TEXT NOT NULL, status TEXT NOT NULL,
+            items_fetched INTEGER DEFAULT 0, error_message TEXT
+        );
+        CREATE TABLE ingestion_runs (
+            execution_id TEXT PRIMARY KEY,
+            scope TEXT NOT NULL,
+            trigger TEXT NOT NULL,
+            status TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            finished_at TEXT,
+            duration_ms REAL,
+            providers_attempted INTEGER,
+            providers_failed INTEGER,
+            articles_received INTEGER,
+            articles_inserted INTEGER,
+            articles_updated INTEGER,
+            articles_duplicate INTEGER,
+            articles_invalid INTEGER,
+            message TEXT,
+            detail_json TEXT
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    db = DatabaseManager(db_path=str(path))
+    assert db.claim_ingestion_run("exec_legacy_1", scope="all", trigger="api") is True
+
+
 # ----------------------------------------------------------------- pagination
 
 
