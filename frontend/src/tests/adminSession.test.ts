@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
+import { AxiosHeaders, type AxiosAdapter, type AxiosRequestConfig } from 'axios';
 import api, {
   clearAdminSessionToken,
   newsApi,
   setAdminSessionToken,
 } from '../services/api';
+
+const getHeader = (request: AxiosRequestConfig, name: string) =>
+  AxiosHeaders.from(request.headers as AxiosHeaders | undefined).get(name);
 
 describe('admin session transport', () => {
   const requests: InternalAxiosRequestConfig[] = [];
@@ -50,8 +53,8 @@ describe('admin session transport', () => {
 
     const request = requests[0];
     expect(request.url).toBe('/admin/session');
-    expect(request.headers?.get('X-Admin-Key')).toBe('permanent-server-admin-key');
-    expect(request.headers?.get('X-Admin-Session')).toBeUndefined();
+    expect(getHeader(request, 'X-Admin-Key')).toBe('permanent-server-admin-key');
+    expect(getHeader(request, 'X-Admin-Session')).toBeUndefined();
   });
 
   it('attaches the temporary token only to privileged mutations', async () => {
@@ -61,10 +64,10 @@ describe('admin session transport', () => {
     await api.post('/ingestion/refresh');
     await api.get('/dashboard/summary');
 
-    expect(requests[0].headers?.get('X-Admin-Session')).toBe('temporary-session-token');
-    expect(requests[1].headers?.get('X-Admin-Session')).toBe('temporary-session-token');
-    expect(requests[2].headers?.get('X-Admin-Session')).toBeUndefined();
-    expect(requests.every((request) => request.headers?.get('X-Admin-Key') === undefined)).toBe(true);
+    expect(getHeader(requests[0], 'X-Admin-Session')).toBe('temporary-session-token');
+    expect(getHeader(requests[1], 'X-Admin-Session')).toBe('temporary-session-token');
+    expect(getHeader(requests[2], 'X-Admin-Session')).toBeUndefined();
+    expect(requests.every((request) => getHeader(request, 'X-Admin-Key') === undefined)).toBe(true);
   });
 
   it('sends the token for revocation, then clears it from the client', async () => {
@@ -73,10 +76,10 @@ describe('admin session transport', () => {
     await newsApi.revokeAdminSession();
 
     expect(requests[0].method).toBe('delete');
-    expect(requests[0].headers?.get('X-Admin-Session')).toBe('temporary-session-token');
+    expect(getHeader(requests[0], 'X-Admin-Session')).toBe('temporary-session-token');
     clearAdminSessionToken();
 
     await api.post('/ingestion/refresh');
-    expect(requests[1].headers?.get('X-Admin-Session')).toBeUndefined();
+    expect(getHeader(requests[1], 'X-Admin-Session')).toBeUndefined();
   });
 });

@@ -92,8 +92,7 @@ export const AppLayout: React.FC = () => {
     queryFn: () => newsApi.getHealth(),
     refetchInterval: 30000,
   });
-  const health = healthQuery.data;
-  const isHealthError = healthQuery.isError;
+  const { data: health, isError: isHealthError } = healthQuery;
 
   const syncMutation = useMutation({
     mutationFn: () => newsApi.triggerRefresh(),

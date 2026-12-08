@@ -153,30 +153,37 @@ export const IntegrationsPage: React.FC = () => {
     const adminKey = adminKeyInput.trim();
     if (!adminKey) return;
 
+    setActionError(null);
     try {
       const session = await newsApi.createAdminSession(adminKey);
       setAdminSessionToken(session.access_token, session.expires_in_seconds);
-      setAdminSessionActive(true);
-      setAdminFeedback('Temporary admin session active for 15 minutes.');
+      setAdminSessionActive(hasAdminSessionToken());
+      setAdminFeedback('A short-lived admin session is active in this tab.');
       setAdminKeyInput('');
-      setActionError(null);
     } catch (error: unknown) {
-      setActionError(getErrorMessage(error, 'Unable to enable administrative actions.'));
-      setAdminFeedback('Administrative access could not be enabled. Verify the key and try again.');
+      setActionError(getErrorMessage(error, 'Unable to enable admin actions.'));
     }
   };
 
   const handleLockAdminActions = async () => {
+    setActionError(null);
+    let revoked = false;
     try {
-      if (adminSessionActive) {
-        await newsApi.revokeAdminSession();
-      }
+      await newsApi.revokeAdminSession();
+      revoked = true;
     } catch (error: unknown) {
-      setActionError(getErrorMessage(error, 'The server could not confirm session revocation.'));
+      setActionError(getErrorMessage(error, 'Unable to confirm server-side session revocation.'));
     } finally {
+      // Clear the browser-held token even if the revocation request fails.
+      // In that case the server-side token remains time-limited by its TTL.
       clearAdminSessionToken();
       setAdminSessionActive(false);
-      setAdminFeedback('Temporary admin session revoked and cleared from this tab.');
+      setAdminKeyInput('');
+      setAdminFeedback(
+        revoked
+          ? 'Admin session revoked. Admin actions are locked.'
+          : 'Admin token cleared locally. Server-side revocation could not be confirmed; the token will expire automatically.',
+      );
     }
   };
 

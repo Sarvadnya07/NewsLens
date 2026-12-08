@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 
+
 DEFAULT_DATABASE = Path(os.environ.get("NEWSLENS_DB_PATH", "data/newslens.db"))
 
 
