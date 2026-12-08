@@ -28,6 +28,9 @@ from src.ingestion.orchestrator import (
 )
 from src.ingestion.registry import CANONICAL_GDELT_NAME, CANONICAL_NEWSDATA_NAME
 from src.ingestion.rss import RssIngestionService
+from src.intelligence.dossier_engine import DossierEngine
+from src.intelligence.story_engine import StoryIntelligenceEngine
+from src.intelligence.topic_engine import TopicIntelligenceEngine
 from src.ml.predict import FakeNewsScreeningModel
 from src.models import FactCheckClaimRecord, NormalizedArticle, canonicalize_url
 from src.processing.deduplication import NewsDeduplicator
@@ -68,6 +71,9 @@ class NewsLensService:
         self.newsdata = NewsDataClient(db=self.db)
         self.ml_model = FakeNewsScreeningModel()
         self.retriever = FactCheckRetriever(data_path=fact_checks_path)
+        self.story_engine = StoryIntelligenceEngine()
+        self.topic_engine = TopicIntelligenceEngine()
+        self.dossier_engine = DossierEngine(self.story_engine, self.topic_engine)
         self.deduplicator = NewsDeduplicator()
         self.search_engine = ArticleSearchEngine(db=self.db)
         self.fact_check_engine = FactCheckSearchEngine(db=self.db, json_retriever=self.retriever)
@@ -1134,3 +1140,216 @@ class NewsLensService:
             },
             "dossier_export": dossier_export,
         }
+
+    def get_story_intelligence(
+        self,
+        *,
+        limit: int = 80,
+        cluster_id: Optional[str] = None,
+        relationship: Optional[str] = None,
+        publisher: Optional[str] = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> Dict[str, Any]:
+        """Runs Story Intelligence V2 clustering, syndication analysis, and timelines."""
+        articles = self.get_recent_articles(limit=max(1, min(limit, 200)))
+        clusters = self.story_engine.build_story_clusters(articles)
+        try:
+            self.db.save_story_clusters(clusters)
+        except Exception:
+            logger.debug("Skipping non-fatal story cluster persistence", exc_info=True)
+
+        filtered = clusters
+        if cluster_id:
+            filtered = [c for c in filtered if c["cluster_id"] == cluster_id]
+        if publisher:
+            pub_q = publisher.strip().lower()
+            filtered = [
+                c for c in filtered if any(pub_q in p.lower() for p in c.get("publishers", []))
+            ]
+        if relationship:
+            rel_q = relationship.strip().lower()
+            filtered = [
+                c
+                for c in filtered
+                if any(m.get("relationship", "").lower() == rel_q for m in c.get("members", []))
+            ]
+
+        total = len(filtered)
+        start = max(0, (page - 1) * page_size)
+        end = start + page_size
+        return {
+            "items": filtered[start:end],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+        }
+
+    def get_topic_intelligence(
+        self,
+        *,
+        limit: int = 120,
+        recent_days: int = 2,
+        baseline_days: int = 7,
+        topic_id: Optional[str] = None,
+        status_filter: Optional[str] = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> Dict[str, Any]:
+        """Runs Topic & Narrative Intelligence on top of Story Intelligence V2."""
+        articles = self.get_recent_articles(limit=max(1, min(limit, 250)))
+        clusters = self.story_engine.build_story_clusters(articles)
+        result = self.topic_engine.extract_and_analyze(
+            articles,
+            clusters,
+            recent_days=recent_days,
+            baseline_days=baseline_days,
+        )
+        try:
+            self.db.save_story_clusters(clusters)
+            self.db.save_topics(result["topics"])
+        except Exception:
+            logger.debug("Skipping non-fatal topic persistence", exc_info=True)
+
+        topics = result["topics"]
+        if topic_id:
+            topics = [t for t in topics if t["topic_id"] == topic_id]
+        if status_filter:
+            st_q = status_filter.strip().lower()
+            topics = [t for t in topics if t.get("emerging_status", "").lower() == st_q]
+
+        total = len(topics)
+        start = max(0, (page - 1) * page_size)
+        end = start + page_size
+        return {
+            "items": topics[start:end],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "spikes": result["spikes"],
+            "emerging_candidates": result["emerging_candidates"],
+            "methodology": result["methodology"],
+        }
+
+    def create_or_get_investigation_v2(
+        self,
+        *,
+        source_type: str = "article",
+        source_id: Optional[str] = None,
+        limit: int = 100,
+    ) -> Optional[Dict[str, Any]]:
+        """Creates and persists a traceable 8-section investigation from article, story, or topic."""
+        articles = self.get_recent_articles(limit=max(20, min(limit, 200)))
+        clusters = self.story_engine.build_story_clusters(articles)
+        topic_bundle = self.topic_engine.extract_and_analyze(articles, clusters)
+        all_topics = topic_bundle["topics"]
+
+        target_cluster: Optional[Dict[str, Any]] = None
+        target_topic: Optional[Dict[str, Any]] = None
+        subject_articles: List[NormalizedArticle] = []
+        resolved_source_id = (source_id or "").strip()
+
+        if source_type == "story":
+            if resolved_source_id:
+                target_cluster = next(
+                    (c for c in clusters if c["cluster_id"] == resolved_source_id), None
+                )
+            elif clusters:
+                target_cluster = clusters[0]
+            if not target_cluster:
+                return None
+            resolved_source_id = target_cluster["cluster_id"]
+            subject_articles = [m["article"] for m in target_cluster["members"]]
+        elif source_type == "topic":
+            if resolved_source_id:
+                target_topic = next(
+                    (t for t in all_topics if t["topic_id"] == resolved_source_id), None
+                )
+            elif all_topics:
+                target_topic = all_topics[0]
+            if not target_topic:
+                return None
+            resolved_source_id = target_topic["topic_id"]
+            art_map = {a.id: a for a in articles}
+            subject_articles = [
+                art_map[aid] for aid in target_topic.get("article_ids", []) if aid in art_map
+            ]
+            if target_topic.get("story_cluster_ids"):
+                first_cid = target_topic["story_cluster_ids"][0]
+                target_cluster = next((c for c in clusters if c["cluster_id"] == first_cid), None)
+        else:
+            source_type = "article"
+            target_art = (
+                self.db.get_article_by_id(resolved_source_id) if resolved_source_id else None
+            )
+            if not target_art and articles:
+                target_art = articles[0]
+            if not target_art:
+                return None
+            resolved_source_id = target_art.id
+            if target_art.id not in {a.id for a in articles}:
+                articles = [target_art] + list(articles)
+                clusters = self.story_engine.build_story_clusters(articles)
+            target_cluster = next(
+                (
+                    c
+                    for c in clusters
+                    if any(m["article"].id == target_art.id for m in c["members"])
+                ),
+                None,
+            )
+            subject_articles = (
+                [m["article"] for m in target_cluster["members"]]
+                if target_cluster
+                else [target_art]
+            )
+
+        subject_ids = {a.id for a in subject_articles}
+        related_topics = [t for t in all_topics if set(t.get("article_ids", [])) & subject_ids][:8]
+        if not target_topic and related_topics:
+            target_topic = related_topics[0]
+
+        query_text = (
+            target_topic["name"]
+            if source_type == "topic" and target_topic
+            else (
+                target_cluster["canonical_title"]
+                if target_cluster
+                else (subject_articles[0].title if subject_articles else resolved_source_id)
+            )
+        )
+        fcs = self.retrieve_fact_checks(query_text, top_k=5)
+        if fcs:
+            verdicts = {str(fc.get("verdict", "")).lower() for fc in fcs}
+            has_false = any("false" in v or "fake" in v or "misleading" in v for v in verdicts)
+            has_true = any("true" in v or "correct" in v for v in verdicts)
+            fc_state = "CONFLICTING ASSESSMENTS" if (has_false and has_true) else "MATCH FOUND"
+        else:
+            fc_state = "NO MATCH"
+
+        ml_res = self.screen_article_text(query_text)
+        dossier = self.dossier_engine.build_dossier(
+            source_type=source_type,
+            source_id=resolved_source_id,
+            subject_articles=subject_articles,
+            story_cluster=target_cluster,
+            topic_profile=target_topic,
+            related_topics=related_topics,
+            fact_checks=fcs,
+            fact_check_state=fc_state,
+            ml_screening=ml_res,
+            datastore_article_count=self.db.get_article_count(),
+        )
+        try:
+            self.db.save_story_clusters(clusters)
+            self.db.save_topics(all_topics)
+            self.db.save_investigation(
+                dossier["investigation_id"],
+                source_type,
+                resolved_source_id,
+                dossier["executive_overview"]["title"],
+                dossier,
+            )
+        except Exception:
+            logger.debug("Skipping non-fatal investigation persistence", exc_info=True)
+        return dossier

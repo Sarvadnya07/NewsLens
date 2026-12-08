@@ -1,21 +1,30 @@
 """Coverage clustering, syndication detection, and graph topology API routes."""
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 
 from backend.api.dependencies import get_news_service
 from backend.schemas.articles import ArticleResponse
 from backend.schemas.common import APIResponse
 from backend.schemas.coverage import (
+    AdvancedInvestigationDossier,
     CoverageCluster,
     CoverageGraphResponse,
     CoverageInvestigationResponse,
+    CreateInvestigationRequest,
     GraphEdge,
     GraphNode,
     InvestigationDossier,
     RelatedArticleItem,
+    StoryClusterV2,
+    StoryIntelligenceResponse,
+    StoryMemberItem,
+    TopicIntelligenceResponse,
+    TopicProfile,
 )
+from src.intelligence.dossier_engine import export_dossier_csv, export_dossier_pdf
 from src.services.news_service import NewsLensService
 
 router = APIRouter(prefix="/coverage", tags=["Coverage"])
@@ -281,3 +290,208 @@ def get_investigation_dossier(
         raise HTTPException(status_code=404, detail="No suitable article found for dossier export")
 
     return APIResponse(data=InvestigationDossier(**inv["dossier_export"]))
+
+
+def _to_article_response(article) -> ArticleResponse:
+    return ArticleResponse(
+        id=article.id,
+        title=article.title,
+        url=article.url,
+        publisher=article.publisher,
+        published_at=article.published_at,
+        ingested_at=article.ingested_at,
+        source_type=article.source_type,
+        summary=article.summary or "",
+        language=article.language,
+        country=article.country,
+        query=article.query,
+    )
+
+
+@router.get("/stories", response_model=APIResponse[StoryIntelligenceResponse])
+def get_story_intelligence(
+    limit: int = Query(80, ge=5, le=200),
+    cluster_id: Optional[str] = Query(None),
+    relationship: Optional[str] = Query(None),
+    publisher: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=50),
+    service: NewsLensService = Depends(get_news_service),
+):
+    """Returns Story Intelligence V2 clusters with similarity evidence, syndication analysis, and timelines."""
+    res = service.get_story_intelligence(
+        limit=limit,
+        cluster_id=cluster_id,
+        relationship=relationship,
+        publisher=publisher,
+        page=page,
+        page_size=page_size,
+    )
+    items = [
+        StoryClusterV2(
+            cluster_id=c["cluster_id"],
+            canonical_title=c["canonical_title"],
+            summary=c["summary"],
+            primary_article=_to_article_response(c["primary_article"]),
+            members=[
+                StoryMemberItem(
+                    article=_to_article_response(m["article"]),
+                    is_primary=bool(m["is_primary"]),
+                    similarity=float(m["similarity"]),
+                    title_similarity=float(m["title_similarity"]),
+                    description_similarity=m["description_similarity"],
+                    keyword_overlap=float(m["keyword_overlap"]),
+                    relationship=m["relationship"],
+                    relationship_confidence=float(m["relationship_confidence"]),
+                    is_deterministic_fact=bool(m["is_deterministic_fact"]),
+                    evidence=m["evidence"],
+                    wire_agency=m.get("wire_agency"),
+                )
+                for m in c["members"]
+            ],
+            publishers=c["publishers"],
+            total_article_count=c["total_article_count"],
+            distinct_publisher_count=c["distinct_publisher_count"],
+            identifiable_origin_count=c["identifiable_origin_count"],
+            unknown_publisher_count=c["unknown_publisher_count"],
+            suspected_syndicated_groups=c["suspected_syndicated_groups"],
+            first_observed_at=c["first_observed_at"],
+            latest_observed_at=c["latest_observed_at"],
+            timeline=c["timeline"],
+            publisher_participation=c["publisher_participation"],
+            explanation=c["explanation"],
+        )
+        for c in res["items"]
+    ]
+    return APIResponse(
+        data=StoryIntelligenceResponse(
+            items=items,
+            total=res["total"],
+            page=res["page"],
+            page_size=res["page_size"],
+        )
+    )
+
+
+@router.get("/topics", response_model=APIResponse[TopicIntelligenceResponse])
+def get_topic_intelligence(
+    limit: int = Query(120, ge=5, le=250),
+    recent_days: int = Query(2, ge=1, le=14),
+    baseline_days: int = Query(7, ge=1, le=30),
+    status: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=50),
+    service: NewsLensService = Depends(get_news_service),
+):
+    """Returns extracted topics, activity timelines, explainable spikes, and emerging candidates."""
+    res = service.get_topic_intelligence(
+        limit=limit,
+        recent_days=recent_days,
+        baseline_days=baseline_days,
+        status_filter=status,
+        page=page,
+        page_size=page_size,
+    )
+    items = [TopicProfile(**t) for t in res["items"]]
+    return APIResponse(
+        data=TopicIntelligenceResponse(
+            items=items,
+            total=res["total"],
+            page=res["page"],
+            page_size=res["page_size"],
+            spikes=res["spikes"],
+            emerging_candidates=res["emerging_candidates"],
+            methodology=res["methodology"],
+        )
+    )
+
+
+@router.get("/topics/{topic_id}", response_model=APIResponse[TopicProfile])
+def get_topic_detail(
+    topic_id: str,
+    limit: int = Query(150, ge=5, le=250),
+    service: NewsLensService = Depends(get_news_service),
+):
+    """Returns a single topic profile with timeline and spike analysis."""
+    res = service.get_topic_intelligence(limit=limit, topic_id=topic_id, page=1, page_size=1)
+    if not res["items"]:
+        raise HTTPException(status_code=404, detail=f"Topic '{topic_id}' not found")
+    return APIResponse(data=TopicProfile(**res["items"][0]))
+
+
+@router.post("/investigations", response_model=APIResponse[AdvancedInvestigationDossier])
+def create_investigation(
+    payload: CreateInvestigationRequest,
+    service: NewsLensService = Depends(get_news_service),
+):
+    """Creates and persists an 8-section investigation dossier from article, story, or topic."""
+    if payload.source_type not in ("article", "story", "topic"):
+        raise HTTPException(
+            status_code=422,
+            detail="source_type must be one of 'article', 'story', or 'topic'",
+        )
+    dossier = service.create_or_get_investigation_v2(
+        source_type=payload.source_type,
+        source_id=payload.source_id,
+    )
+    if not dossier:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No {payload.source_type} record found for investigation",
+        )
+    return APIResponse(data=AdvancedInvestigationDossier(**dossier))
+
+
+@router.get(
+    "/investigations/{investigation_id}",
+    response_model=APIResponse[AdvancedInvestigationDossier],
+)
+def get_investigation_by_id(
+    investigation_id: str,
+    service: NewsLensService = Depends(get_news_service),
+):
+    """Retrieves a persisted investigation dossier by investigation ID."""
+    record = service.db.get_investigation(investigation_id)
+    if not record:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Investigation '{investigation_id}' not found",
+        )
+    return APIResponse(data=AdvancedInvestigationDossier(**record["dossier"]))
+
+
+@router.get("/investigations/{investigation_id}/export")
+def export_investigation(
+    investigation_id: str,
+    format: Literal["json", "csv", "pdf"] = Query("json"),
+    service: NewsLensService = Depends(get_news_service),
+):
+    """Exports an investigation dossier as JSON, CSV, or PDF."""
+    record = service.db.get_investigation(investigation_id)
+    if not record:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Investigation '{investigation_id}' not found",
+        )
+    dossier = record["dossier"]
+    safe_id = "".join(ch for ch in investigation_id if ch.isalnum() or ch in ("-", "_"))
+
+    if format == "csv":
+        csv_body = export_dossier_csv(dossier)
+        return Response(
+            content=csv_body.encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_id}.csv"',
+            },
+        )
+    if format == "pdf":
+        pdf_bytes = export_dossier_pdf(dossier)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_id}.pdf"',
+            },
+        )
+    return APIResponse(data=dossier)

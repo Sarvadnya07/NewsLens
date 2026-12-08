@@ -465,6 +465,107 @@ def _migration_006_add_fts5_search(conn: sqlite3.Connection) -> None:
         """)
 
 
+def _migration_007_add_story_topic_dossier_tables(conn: sqlite3.Connection) -> None:
+    """Migration 007:
+    - Add normalized tables for Story Intelligence V2, Topic & Narrative Intelligence,
+      and Advanced Investigation Dossiers with foreign-key constraints and indexes.
+    """
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS story_clusters (
+            cluster_id TEXT PRIMARY KEY,
+            canonical_title TEXT NOT NULL,
+            summary TEXT NOT NULL DEFAULT '',
+            primary_article_id TEXT REFERENCES articles(id) ON DELETE SET NULL,
+            article_count INTEGER NOT NULL DEFAULT 0,
+            distinct_publisher_count INTEGER NOT NULL DEFAULT 0,
+            estimated_origin_count INTEGER NOT NULL DEFAULT 0,
+            first_observed_at TEXT,
+            latest_observed_at TEXT,
+            explanation TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        )
+    """)
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_story_clusters_latest ON story_clusters(latest_observed_at)"
+    )
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS story_cluster_articles (
+            cluster_id TEXT NOT NULL REFERENCES story_clusters(cluster_id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            is_primary INTEGER NOT NULL DEFAULT 0,
+            similarity_score REAL NOT NULL DEFAULT 0.0,
+            title_similarity REAL NOT NULL DEFAULT 0.0,
+            description_similarity REAL NOT NULL DEFAULT 0.0,
+            keyword_overlap REAL NOT NULL DEFAULT 0.0,
+            relationship_type TEXT NOT NULL,
+            relationship_confidence REAL NOT NULL DEFAULT 0.0,
+            evidence_json TEXT NOT NULL DEFAULT '{}',
+            PRIMARY KEY (cluster_id, article_id)
+        )
+    """)
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_sca_article ON story_cluster_articles(article_id)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_sca_rel ON story_cluster_articles(relationship_type)"
+    )
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS topics (
+            topic_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            normalized_slug TEXT NOT NULL UNIQUE,
+            keywords_json TEXT NOT NULL DEFAULT '[]',
+            entities_json TEXT NOT NULL DEFAULT '[]',
+            first_observed_at TEXT,
+            latest_observed_at TEXT,
+            total_articles INTEGER NOT NULL DEFAULT 0,
+            distinct_publishers INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_topics_latest ON topics(latest_observed_at)")
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS topic_articles (
+            topic_id TEXT NOT NULL REFERENCES topics(topic_id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            relevance_score REAL NOT NULL DEFAULT 0.0,
+            matched_terms_json TEXT NOT NULL DEFAULT '[]',
+            PRIMARY KEY (topic_id, article_id)
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ta_article ON topic_articles(article_id)")
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS topic_story_clusters (
+            topic_id TEXT NOT NULL REFERENCES topics(topic_id) ON DELETE CASCADE,
+            cluster_id TEXT NOT NULL REFERENCES story_clusters(cluster_id) ON DELETE CASCADE,
+            relevance_score REAL NOT NULL DEFAULT 0.0,
+            PRIMARY KEY (topic_id, cluster_id)
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_tsc_cluster ON topic_story_clusters(cluster_id)")
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS investigations (
+            investigation_id TEXT PRIMARY KEY,
+            source_type TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            dossier_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_inv_source ON investigations(source_type, source_id)"
+    )
+
+
 MIGRATION_REGISTRY: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_add_origin_and_telemetry", _migration_001_add_origin_and_telemetry),
     (2, "002_add_discoveries_and_quotas", _migration_002_add_discoveries_and_quotas),
@@ -472,6 +573,7 @@ MIGRATION_REGISTRY: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] 
     (4, "004_add_effective_date_index", _migration_004_add_effective_date_index),
     (5, "005_add_runtime_tables", _migration_005_add_runtime_tables),
     (6, "006_add_fts5_search", _migration_006_add_fts5_search),
+    (7, "007_add_story_topic_dossier_tables", _migration_007_add_story_topic_dossier_tables),
 ]
 
 

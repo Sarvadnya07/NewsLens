@@ -36,6 +36,12 @@ python scripts/check_doc_routes.py          # this document vs the contract
 | `GET` | `/api/v1/coverage/graph` | Public | Cytoscape-compatible node/edge topology. |
 | `GET` | `/api/v1/coverage/investigation` | Public | Full article investigation with provenance and graph. |
 | `GET` | `/api/v1/coverage/dossier` | Public | Standalone OSINT investigation dossier export. |
+| `GET` | `/api/v1/coverage/stories` | Public | Story Intelligence V2 clusters, similarity evidence, syndication analysis, and timelines. |
+| `GET` | `/api/v1/coverage/topics` | Public | Topic & Narrative Intelligence extraction, activity timelines, spikes, and emerging candidates. |
+| `GET` | `/api/v1/coverage/topics/{topic_id}` | Public | Single topic profile with activity timeline and spike analysis. |
+| `POST` | `/api/v1/coverage/investigations` | Public | Create and persist a traceable 8-section investigation from article, story, or topic. |
+| `GET` | `/api/v1/coverage/investigations/{investigation_id}` | Public | Retrieve a persisted investigation dossier by ID. |
+| `GET` | `/api/v1/coverage/investigations/{investigation_id}/export` | Public | Export an investigation dossier as JSON, CSV, or PDF (`format=json\|csv\|pdf`). |
 | `GET` | `/api/v1/ingestion/status` | Public | Ingestion status and provider telemetry. |
 | `GET` | `/api/v1/ingestion/runs` | Public | Recent ingestion run execution history and statistics. |
 | `GET` | `/api/v1/ingestion/runs/{execution_id}` | Public | Detailed telemetry for a specific ingestion execution. |

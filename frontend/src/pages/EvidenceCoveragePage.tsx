@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { newsApi } from '../services/api';
 import type { GraphNode, GraphEdge } from '../types/api';
+import { IntelligenceWorkspacePanel } from '../components/intelligence/IntelligenceWorkspacePanel';
 import { sanitizeUrl } from '../utils/security';
 import { useTheme } from '../context/ThemeContext';
 import cytoscape from 'cytoscape';
@@ -507,6 +508,9 @@ export const EvidenceCoveragePage: React.FC = () => {
           Multiple publishers may republish the same press-agency dispatch. Repetition across several outlets does not automatically constitute independent corroboration. NewsLens groups probable copies to help distinguish syndicated distribution from separate reporting.
         </p>
       </div>
+
+      {/* 2.5 Story Intelligence V2, Topic & Narrative Intelligence, and Dossier V2 Exports */}
+      <IntelligenceWorkspacePanel activeArticleId={investigation?.primary_article?.id} />
 
       {/* 3. Main Workspace Grid: Current Passage + Provenance + Cytoscape Graph */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-7">

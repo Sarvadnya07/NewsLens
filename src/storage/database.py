@@ -1780,3 +1780,223 @@ class DatabaseManager:
             cursor.execute("SELECT COUNT(*) FROM fact_check_claims")
             row = cursor.fetchone()
             return int(row[0]) if row else 0
+
+    def save_story_clusters(self, clusters: List[Dict[str, Any]]) -> None:
+        """Transactionally persists story clusters and member article relationships."""
+        if not clusters:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            for c in clusters:
+                pa = c["primary_article"]
+                cursor.execute(
+                    """
+                    INSERT INTO story_clusters (
+                        cluster_id, canonical_title, summary, primary_article_id,
+                        article_count, distinct_publisher_count, estimated_origin_count,
+                        first_observed_at, latest_observed_at, explanation, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(cluster_id) DO UPDATE SET
+                        canonical_title = excluded.canonical_title,
+                        summary = excluded.summary,
+                        primary_article_id = excluded.primary_article_id,
+                        article_count = excluded.article_count,
+                        distinct_publisher_count = excluded.distinct_publisher_count,
+                        estimated_origin_count = excluded.estimated_origin_count,
+                        first_observed_at = excluded.first_observed_at,
+                        latest_observed_at = excluded.latest_observed_at,
+                        explanation = excluded.explanation,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        c["cluster_id"],
+                        c["canonical_title"],
+                        c.get("summary", ""),
+                        pa.id if pa else None,
+                        c["total_article_count"],
+                        c["distinct_publisher_count"],
+                        c["identifiable_origin_count"],
+                        c.get("first_observed_at"),
+                        c.get("latest_observed_at"),
+                        c.get("explanation", ""),
+                        now_iso,
+                    ),
+                )
+                cursor.execute(
+                    "DELETE FROM story_cluster_articles WHERE cluster_id = ?",
+                    (c["cluster_id"],),
+                )
+                for m in c.get("members", []):
+                    art = m["article"]
+                    cursor.execute(
+                        """
+                        INSERT INTO story_cluster_articles (
+                            cluster_id, article_id, is_primary, similarity_score,
+                            title_similarity, description_similarity, keyword_overlap,
+                            relationship_type, relationship_confidence, evidence_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            c["cluster_id"],
+                            art.id,
+                            1 if m.get("is_primary") else 0,
+                            float(m.get("similarity", 0.0)),
+                            float(m.get("title_similarity", 0.0)),
+                            float(m["description_similarity"])
+                            if m.get("description_similarity") is not None
+                            else 0.0,
+                            float(m.get("keyword_overlap", 0.0)),
+                            m.get("relationship", "unknown_relationship"),
+                            float(m.get("relationship_confidence", 0.0)),
+                            json.dumps(
+                                {
+                                    "evidence": m.get("evidence", []),
+                                    "wire_agency": m.get("wire_agency"),
+                                    "is_deterministic_fact": bool(m.get("is_deterministic_fact")),
+                                }
+                            ),
+                        ),
+                    )
+            conn.commit()
+
+    def save_topics(self, topics: List[Dict[str, Any]]) -> None:
+        """Transactionally persists normalized topics and article/story associations."""
+        if not topics:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            for t in topics:
+                cursor.execute(
+                    """
+                    INSERT INTO topics (
+                        topic_id, name, normalized_slug, keywords_json, entities_json,
+                        first_observed_at, latest_observed_at, total_articles,
+                        distinct_publishers, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(topic_id) DO UPDATE SET
+                        name = excluded.name,
+                        keywords_json = excluded.keywords_json,
+                        entities_json = excluded.entities_json,
+                        first_observed_at = excluded.first_observed_at,
+                        latest_observed_at = excluded.latest_observed_at,
+                        total_articles = excluded.total_articles,
+                        distinct_publishers = excluded.distinct_publishers,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        t["topic_id"],
+                        t["name"],
+                        t["normalized_slug"],
+                        json.dumps(t.get("keywords", [])),
+                        json.dumps(t.get("entities", [])),
+                        t.get("first_observed_at"),
+                        t.get("latest_observed_at"),
+                        int(t.get("total_articles", 0)),
+                        int(t.get("distinct_publishers", 0)),
+                        now_iso,
+                    ),
+                )
+                cursor.execute("DELETE FROM topic_articles WHERE topic_id = ?", (t["topic_id"],))
+                for link in t.get("article_links", []):
+                    cursor.execute(
+                        """
+                        INSERT INTO topic_articles (
+                            topic_id, article_id, relevance_score, matched_terms_json
+                        ) VALUES (?, ?, ?, ?)
+                        """,
+                        (
+                            t["topic_id"],
+                            link["article_id"],
+                            float(link.get("relevance_score", 0.0)),
+                            json.dumps(link.get("matched_terms", [])),
+                        ),
+                    )
+                cursor.execute(
+                    "DELETE FROM topic_story_clusters WHERE topic_id = ?", (t["topic_id"],)
+                )
+                for cid in t.get("story_cluster_ids", []):
+                    cursor.execute(
+                        """
+                        INSERT OR IGNORE INTO topic_story_clusters (
+                            topic_id, cluster_id, relevance_score
+                        ) VALUES (?, ?, ?)
+                        """,
+                        (t["topic_id"], cid, 1.0),
+                    )
+            conn.commit()
+
+    def save_investigation(
+        self,
+        investigation_id: str,
+        source_type: str,
+        source_id: str,
+        title: str,
+        dossier: Dict[str, Any],
+    ) -> None:
+        """Persists a generated investigation dossier."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO investigations (
+                    investigation_id, source_type, source_id, title,
+                    dossier_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(investigation_id) DO UPDATE SET
+                    title = excluded.title,
+                    dossier_json = excluded.dossier_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    investigation_id,
+                    source_type,
+                    source_id,
+                    title,
+                    json.dumps(dossier, default=str),
+                    dossier.get("created_at", now_iso),
+                    now_iso,
+                ),
+            )
+            conn.commit()
+
+    def get_investigation(self, investigation_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieves a persisted investigation dossier by ID."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT investigation_id, source_type, source_id, title, dossier_json, created_at, updated_at
+                FROM investigations WHERE investigation_id = ?
+                """,
+                (investigation_id,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            return {
+                "investigation_id": row["investigation_id"],
+                "source_type": row["source_type"],
+                "source_id": row["source_id"],
+                "title": row["title"],
+                "dossier": json.loads(row["dossier_json"]),
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            }
+
+    def list_investigations(self, limit: int = 20, offset: int = 0) -> List[Dict[str, Any]]:
+        """Lists stored investigations ordered by most recently updated."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT investigation_id, source_type, source_id, title, created_at, updated_at
+                FROM investigations
+                ORDER BY updated_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                (max(1, limit), max(0, offset)),
+            )
+            return [dict(r) for r in cursor.fetchall()]
