@@ -149,7 +149,6 @@ def _admin_gate(request: Request) -> bool:
     clients outside production.
     """
     from backend.main import (
-        ingestion_enforcement_enabled,
         verify_admin_access,
         verify_ingestion_access,
     )
