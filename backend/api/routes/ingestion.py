@@ -148,7 +148,11 @@ def _admin_gate(request: Request) -> bool:
     ``ADMIN_API_KEY`` and permits the unauthenticated bypass only for loopback
     clients outside production.
     """
-    from backend.main import verify_admin_access, verify_ingestion_access
+    from backend.main import (
+        ingestion_enforcement_enabled,
+        verify_admin_access,
+        verify_ingestion_access,
+    )
 
     if bool(getattr(settings, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False)):
         return verify_ingestion_access(request)
@@ -309,9 +313,9 @@ def trigger_refresh(
     policy whenever ``REQUIRE_ADMIN_AUTH_FOR_INGESTION`` is enabled and rate
     limited once enforcement is on. See ``docs/API.md``.
     """
-    if bool(getattr(settings, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False)):
-        from backend.main import enforce_rate_limit
+    from backend.main import enforce_rate_limit, ingestion_enforcement_enabled
 
+    if ingestion_enforcement_enabled():
         enforce_rate_limit(request, scope="ingestion:refresh")
 
     start = time.perf_counter()

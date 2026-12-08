@@ -209,7 +209,11 @@ export const AppLayout: React.FC = () => {
             </span>
           </div>
           <p className="text-[11px] text-[#94A3B8] leading-snug mb-3">
-            SQLite persistence active with verified GDELT & RSS Indian news wires.
+            {healthQuery.isError
+              ? 'Readiness diagnostics are unavailable. Check the API connection.'
+              : healthQuery.data
+                ? `Database ${healthQuery.data.database} · ML model ${healthQuery.data.ml_model} · ${healthQuery.data.fact_checks_indexed} fact-check entries indexed`
+                : 'Waiting for the backend readiness probe.'}
           </p>
           <button
             onClick={() => syncMutation.mutate()}
@@ -219,6 +223,14 @@ export const AppLayout: React.FC = () => {
             <RotateCw className={`w-3.5 h-3.5 ${syncMutation.isPending ? 'animate-spin' : ''}`} />
             {syncMutation.isPending ? 'Syncing Feeds...' : 'Sync Data Feeds'}
           </button>
+          {syncMutation.isError && (
+            <p role="alert" className="mt-2 text-[11px] leading-snug text-rose-300">
+              {getErrorMessage(
+                syncMutation.error,
+                'Feed synchronization failed. Check admin access and API availability.',
+              )}
+            </p>
+          )}
         </div>
       </aside>
 

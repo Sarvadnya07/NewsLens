@@ -1,19 +1,71 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { IntegrationsPage } from '../pages/IntegrationsPage';
 import { newsApi } from '../services/api';
+
+const {
+  mockSetAdminSessionToken,
+  mockClearAdminSessionToken,
+  mockHasAdminSessionToken,
+  mockGetErrorMessage,
+  mockCreateAdminSession,
+  mockRevokeAdminSession,
+} = vi.hoisted(() => ({
+  mockSetAdminSessionToken: vi.fn(),
+  mockClearAdminSessionToken: vi.fn(),
+  mockHasAdminSessionToken: vi.fn(() => false),
+  mockGetErrorMessage: vi.fn((_error: unknown, fallback = 'Something went wrong.') => fallback),
+  mockCreateAdminSession: vi.fn(),
+  mockRevokeAdminSession: vi.fn(),
+}));
 
 vi.mock('../services/api', () => ({
   newsApi: {
     getIntegrationsOverview: vi.fn(),
     testProviderConnection: vi.fn(),
     refreshProvider: vi.fn(),
+    createAdminSession: mockCreateAdminSession,
+    revokeAdminSession: mockRevokeAdminSession,
   },
+  setAdminSessionToken: mockSetAdminSessionToken,
+  clearAdminSessionToken: mockClearAdminSessionToken,
+  hasAdminSessionToken: mockHasAdminSessionToken,
+  getErrorMessage: mockGetErrorMessage,
 }));
 
+const renderPage = () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <IntegrationsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+};
+
 describe('IntegrationsPage', () => {
+  beforeEach(() => {
+    vi.mocked(newsApi.getIntegrationsOverview).mockReset();
+    vi.mocked(newsApi.testProviderConnection).mockReset();
+    vi.mocked(newsApi.refreshProvider).mockReset();
+    mockSetAdminSessionToken.mockReset();
+    mockClearAdminSessionToken.mockReset();
+    mockHasAdminSessionToken.mockReset();
+    mockHasAdminSessionToken.mockReturnValue(false);
+    mockCreateAdminSession.mockReset();
+    mockRevokeAdminSession.mockReset();
+    mockGetErrorMessage.mockReset();
+    mockGetErrorMessage.mockImplementation(
+      (_error: unknown, fallback = 'Something went wrong.') => fallback,
+    );
+  });
+
   it('renders overview metrics and provider cards without exposing secrets', async () => {
     vi.mocked(newsApi.getIntegrationsOverview).mockResolvedValueOnce({
       total_registered: 3,
@@ -56,30 +108,53 @@ describe('IntegrationsPage', () => {
       ],
     });
 
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    renderPage();
 
-    render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
-          <IntegrationsPage />
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
-
-    // Header assertions
-    const title = await screen.findByText('API Integration Manager');
-    expect(title).toBeDefined();
+    expect(await screen.findByText('API Integration Manager')).toBeDefined();
     expect(screen.getByText('Registered Providers')).toBeDefined();
-
-    // Provider cards rendered
     expect(screen.getByText('The Times of India (National)')).toBeDefined();
     expect(screen.getByText('NewsData.io')).toBeDefined();
     expect(screen.getByText('NEWSDATA_API_KEY')).toBeDefined();
-
-    // Verify secret non-disclosure: no raw fake keys or token values
+    expect(screen.getByText('Locked')).toBeDefined();
     expect(screen.queryByText(/sk_live_/i)).toBeNull();
     expect(screen.queryByText(/Bearer [a-zA-Z0-9]/i)).toBeNull();
+  });
+
+  it('exchanges the permanent key for a temporary session and revokes it when locked', async () => {
+    vi.mocked(newsApi.getIntegrationsOverview).mockResolvedValueOnce({
+      total_registered: 0,
+      configured_count: 0,
+      operational_count: 0,
+      disabled_count: 0,
+      awaiting_credentials_count: 0,
+      providers: [],
+    });
+    mockCreateAdminSession.mockResolvedValue({
+      access_token: 'temporary-session-token',
+      token_type: 'admin-session',
+      expires_in_seconds: 900,
+    });
+    mockRevokeAdminSession.mockResolvedValue({ revoked: true });
+
+    renderPage();
+
+    await screen.findByText('API Integration Manager');
+    const keyInput = screen.getByLabelText('Admin API key for this tab');
+    fireEvent.change(keyInput, { target: { value: 'test-admin-secret-value' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enable admin actions' }));
+
+    expect(mockCreateAdminSession).toHaveBeenCalledWith('test-admin-secret-value');
+    expect(mockSetAdminSessionToken).toHaveBeenCalledWith('temporary-session-token', 900);
+    expect((keyInput as HTMLInputElement).value).toBe('');
+    expect(await screen.findByText(/Temporary admin session active for 15 minutes/)).toBeDefined();
+    expect(
+      screen.getByText(/permanent key is sent once to the session endpoint and is not retained/i),
+    ).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lock' }));
+    expect(mockRevokeAdminSession).toHaveBeenCalledTimes(1);
+    expect(mockClearAdminSessionToken).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Locked')).toBeDefined();
+    expect(screen.getByText(/Temporary admin session revoked and cleared from this tab\./)).toBeDefined();
   });
 });

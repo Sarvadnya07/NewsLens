@@ -1,6 +1,7 @@
 import axios, { AxiosError } from 'axios';
 import type {
   APIResponse,
+  ReadinessStatus,
   PaginatedResponse,
   Article,
   DashboardSummary,
@@ -28,6 +29,49 @@ const api = axios.create({
   },
   // 45s timeout accommodates Render Free cold starts after 15-min inactivity spin-down.
   timeout: 45000,
+});
+
+/**
+ * Short-lived admin session token held only in this tab's JavaScript memory.
+ * The permanent ADMIN_API_KEY is submitted once to the exchange endpoint and
+ * is never retained or attached to regular API requests.
+ */
+let adminSessionToken: string | null = null;
+let adminSessionExpiresAt = 0;
+
+export function setAdminSessionToken(value: string, expiresInSeconds = 900): void {
+  adminSessionToken = value.trim() || null;
+  adminSessionExpiresAt = adminSessionToken
+    ? Date.now() + Math.max(expiresInSeconds, 1) * 1000
+    : 0;
+}
+
+export function clearAdminSessionToken(): void {
+  adminSessionToken = null;
+  adminSessionExpiresAt = 0;
+}
+
+export function hasAdminSessionToken(): boolean {
+  if (adminSessionToken && Date.now() >= adminSessionExpiresAt) {
+    clearAdminSessionToken();
+  }
+  return adminSessionToken !== null;
+}
+
+api.interceptors.request.use((config) => {
+  const path = (config.url ?? '').split('?')[0].replace(/^\/+/, '');
+  const method = config.method?.toLowerCase();
+  const isPrivilegedAction =
+    method === 'post' &&
+    (path === 'ingestion/refresh' ||
+      /^integrations\/[^/]+\/(?:test|refresh)$/.test(path));
+  const isSessionRevocation = method === 'delete' && path === 'admin/session';
+
+  if ((isPrivilegedAction || isSessionRevocation) && hasAdminSessionToken()) {
+    config.headers.set('X-Admin-Session', adminSessionToken!);
+  }
+
+  return config;
 });
 
 /**
@@ -85,6 +129,14 @@ export function getRequestId(error: unknown): string | null {
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
+    const errorPath = (error.config?.url ?? '').split('?')[0].replace(/^\/+/, '');
+    if (
+      error.response?.status === 401 &&
+      (errorPath === 'ingestion/refresh' ||
+        /^integrations\/[^/]+\/(?:test|refresh)$/.test(errorPath))
+    ) {
+      clearAdminSessionToken();
+    }
     const problem = parseProblem(error?.response?.data);
     if (problem) {
       (error as AxiosError & { problem?: ProblemDetails }).problem = problem;
@@ -94,9 +146,33 @@ api.interceptors.response.use(
 );
 
 export const newsApi = {
+  // Administration
+  createAdminSession: async (adminKey: string) => {
+    const res = await api.post<APIResponse<import('../types/api').AdminSessionResponse>>(
+      '/admin/session',
+      {},
+      { headers: { 'X-Admin-Key': adminKey } },
+    );
+    return res.data.data;
+  },
+
+  revokeAdminSession: async () => {
+    const token = hasAdminSessionToken() ? adminSessionToken : null;
+    const res = await api.delete<APIResponse<{ revoked: boolean }>>('/admin/session', {
+      headers: token ? { 'X-Admin-Session': token } : {},
+    });
+    return res.data.data;
+  },
+
   // Health
   getHealth: async () => {
-    const res = await api.get<APIResponse<any>>('/health/ready');
+    // A 503 from /health/ready is useful diagnostic data, not an empty response.
+    const res = await api.get<APIResponse<ReadinessStatus>>('/health/ready', {
+      validateStatus: (status) => (status >= 200 && status < 300) || status === 503,
+    });
+    if (!res.data?.data) {
+      throw new Error('Readiness endpoint returned no diagnostic payload.');
+    }
     return res.data.data;
   },
 

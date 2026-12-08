@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import secrets
 import threading
 import time
 import uuid
@@ -39,6 +40,7 @@ from backend.api.errors import (
     validation_exception_handler,
 )
 from backend.api.routes import (
+    admin,
     analysis,
     articles,
     coverage,
@@ -68,6 +70,7 @@ logger = logging.getLogger(__name__)
 
 OPENAPI_TAGS = [
     {"name": "Health", "description": "Liveness and readiness probes."},
+    {"name": "Administration", "description": "Short-lived operator sessions for privileged actions."},
     {"name": "Dashboard", "description": "Aggregated operational metrics for the Overview page."},
     {"name": "Articles", "description": "Paginated article queries and manual submissions."},
     {"name": "Analysis", "description": "ML linguistic screening and evidence matching."},
@@ -119,8 +122,53 @@ def admin_api_key() -> str:
     return str(getattr(settings, "ADMIN_API_KEY", None) or "").strip()
 
 
-def ingestion_enforcement_enabled() -> bool:
-    return bool(getattr(settings, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False))
+ADMIN_SESSION_TTL_SECONDS = 900
+_ADMIN_SESSION_MAX_ENTRIES = 256
+_admin_sessions: Dict[str, float] = {}
+_admin_sessions_lock = threading.Lock()
+
+
+def issue_admin_session() -> str:
+    """Creates a random, short-lived, process-local operator session token."""
+    token = secrets.token_urlsafe(32)
+    now = time.monotonic()
+    with _admin_sessions_lock:
+        expired = [value for value, expiry in _admin_sessions.items() if expiry <= now]
+        for value in expired:
+            _admin_sessions.pop(value, None)
+        while len(_admin_sessions) >= _ADMIN_SESSION_MAX_ENTRIES:
+            _admin_sessions.pop(next(iter(_admin_sessions)), None)
+        _admin_sessions[token] = now + ADMIN_SESSION_TTL_SECONDS
+    return token
+
+
+def is_valid_admin_session(token: Optional[str]) -> bool:
+    """Checks a session token and removes it immediately after expiry."""
+    if not token:
+        return False
+    now = time.monotonic()
+    with _admin_sessions_lock:
+        expiry = _admin_sessions.get(token)
+        if expiry is None:
+            return False
+        if expiry <= now:
+            _admin_sessions.pop(token, None)
+            return False
+        return True
+
+
+def revoke_admin_session(token: Optional[str]) -> bool:
+    """Revokes one session token; returns whether an active token existed."""
+    if not token:
+        return False
+    with _admin_sessions_lock:
+        return _admin_sessions.pop(token, None) is not None
+
+
+def ingestion_enforcement_enabled(config=None) -> bool:
+    """Production always protects ingestion mutations; development can opt in."""
+    cfg = config or settings
+    return is_production(cfg) or bool(getattr(cfg, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False))
 
 
 def validate_security_configuration(config=None) -> None:
@@ -146,9 +194,9 @@ def validate_security_configuration(config=None) -> None:
             f"ADMIN_API_KEY must be at least {MIN_ADMIN_KEY_LENGTH} characters long."
         )
 
-    if getattr(cfg, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False) and not key:
+    if (is_production(cfg) or getattr(cfg, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False)) and not key:
         raise RuntimeError(
-            "REQUIRE_ADMIN_AUTH_FOR_INGESTION=true requires ADMIN_API_KEY to be configured. "
+            "Production or enforced ingestion administration requires ADMIN_API_KEY. "
             "Refusing to start with unauthenticated privileged endpoints."
         )
 
@@ -174,6 +222,7 @@ def client_host(request: Request) -> str:
 def verify_admin_access(
     request: Request,
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    x_admin_session: Optional[str] = Header(None, alias="X-Admin-Session"),
 ) -> bool:
     """Enforces administrative authorization.
 
@@ -191,6 +240,8 @@ def verify_admin_access(
     # Fallback if invoked directly outside FastAPI dependency solver
     if not isinstance(x_admin_key, str):
         x_admin_key = request.headers.get("X-Admin-Key")
+    if not isinstance(x_admin_session, str):
+        x_admin_session = request.headers.get("X-Admin-Session")
 
     bypass_allowed = (
         not is_production()
@@ -220,6 +271,9 @@ def verify_admin_access(
             matches = hmac.compare_digest(provided, configured_key)
         except TypeError:  # non-ASCII input cannot match an ASCII secret
             matches = False
+
+    if not matches:
+        matches = is_valid_admin_session((x_admin_session or "").strip())
 
     if not matches:
         raise NewsLensAPIException(
@@ -576,6 +630,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     api_prefix = settings.API_V1_STR
+    app.include_router(admin.router, prefix=api_prefix)
     app.include_router(health.router, prefix=api_prefix)
     app.include_router(dashboard.router, prefix=api_prefix)
     app.include_router(articles.router, prefix=api_prefix)

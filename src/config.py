@@ -144,6 +144,7 @@ class Settings(BaseSettings):
     # In development mode, loopback/local requests are permitted for developer UX.
     ADMIN_API_KEY: Optional[str] = None
     REQUIRE_ADMIN_AUTH_IN_DEV: bool = False
+    # Development opt-in; production always enforces this policy.
     REQUIRE_ADMIN_AUTH_FOR_INGESTION: bool = False
     ALLOW_UNAUTHENTICATED_ADMIN_IN_DEV: bool = True
     ADMIN_RATE_LIMIT_PER_MINUTE: int = 30

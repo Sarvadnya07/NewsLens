@@ -46,6 +46,14 @@ export const IntegrationsPage: React.FC = () => {
   const [testResults, setTestResults] = useState<Record<string, DiagnosticState>>({});
   const [expandedDiagnostics, setExpandedDiagnostics] = useState<Record<string, boolean>>({});
   const [activeRefreshProvider, setActiveRefreshProvider] = useState<string | null>(null);
+  const [adminKeyInput, setAdminKeyInput] = useState('');
+  const [adminSessionActive, setAdminSessionActive] = useState(() => hasAdminSessionToken());
+  const [adminFeedback, setAdminFeedback] = useState(() =>
+    hasAdminSessionToken()
+      ? 'A short-lived admin session is active in this tab.'
+      : 'Admin controls are locked. Enter the server ADMIN_API_KEY to enable protected actions.',
+  );
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const { data: overview, isLoading, error, refetch } = useQuery({
     queryKey: ['integrations-overview'],
@@ -71,12 +79,13 @@ export const IntegrationsPage: React.FC = () => {
       setExpandedDiagnostics((prev) => ({ ...prev, [providerId]: true }));
       queryClient.invalidateQueries({ queryKey: ['integrations-overview'] });
     },
-    onError: (err: any, providerId) => {
+    onError: (err: unknown, providerId) => {
+      const message = getErrorMessage(err, 'Connection test failed.');
       setTestResults((prev) => ({
         ...prev,
         [providerId]: {
           status: 'error',
-          message: err?.response?.data?.message || err?.message || 'Connection test failed',
+          message,
           success: false,
           failure_category: 'connection_error',
         },
@@ -120,6 +129,10 @@ export const IntegrationsPage: React.FC = () => {
       newsApi.refreshProvider(providerId, { profile, max_pages: 1 }),
     onMutate: ({ providerId }) => {
       setActiveRefreshProvider(providerId);
+      setActionError(null);
+    },
+    onError: (error: unknown) => {
+      setActionError(getErrorMessage(error, 'Provider refresh failed.'));
     },
     onSettled: () => {
       setActiveRefreshProvider(null);
@@ -130,7 +143,12 @@ export const IntegrationsPage: React.FC = () => {
   });
 
   const handleCopyEnvTemplate = () => {
-    const template = `# NewsLens India Provider Credentials
+    const template = `# NewsLens India server configuration
+APP_ENV=production
+ADMIN_API_KEY=replace_with_a_random_secret_of_at_least_32_characters
+REQUIRE_ADMIN_AUTH_FOR_INGESTION=false
+
+# Provider credentials
 NEWSDATA_ENABLED=true
 NEWSDATA_API_KEY=your_newsdata_key_here
 
@@ -346,6 +364,73 @@ AMAR_UJALA_RSS_ENABLED=true`;
           </button>
         </div>
       </div>
+
+      {/* Session-only credential for operator actions. Never persisted to browser storage. */}
+      <section
+        aria-labelledby="admin-access-heading"
+        className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3"
+      >
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div>
+            <h2 id="admin-access-heading" className="text-sm font-semibold text-[#142B4A]">
+              Administrative access
+            </h2>
+            <p className="text-xs text-[#64748B] mt-1">
+              Provider tests and ingestion refreshes require the server ADMIN_API_KEY in production.
+              Exchange it for a temporary session only from a trusted HTTPS session.
+            </p>
+          </div>
+          <span
+            className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium ${
+              adminSessionActive
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                : 'bg-slate-100 text-slate-600 border border-slate-200'
+            }`}
+          >
+            {adminSessionActive ? 'Session active' : 'Locked'}
+          </span>
+        </div>
+        <form onSubmit={handleUnlockAdminActions} className="flex flex-col sm:flex-row gap-2">
+          <label htmlFor="admin-session-password" className="sr-only">
+            Admin API key for this tab
+          </label>
+          <input
+            id="admin-session-password"
+            type="password"
+            autoComplete="off"
+            value={adminKeyInput}
+            onChange={(event) => setAdminKeyInput(event.target.value)}
+            placeholder="Enter server ADMIN_API_KEY"
+            className="flex-1 min-w-0 px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+          />
+          <button
+            type="submit"
+            disabled={!adminKeyInput.trim()}
+            className="px-4 py-2 rounded-lg bg-[#142B4A] hover:bg-[#1E3A5F] text-white text-xs font-semibold disabled:opacity-50"
+          >
+            Enable admin actions
+          </button>
+          <button
+            type="button"
+            onClick={handleLockAdminActions}
+            disabled={!adminSessionActive}
+            className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50"
+          >
+            Lock
+          </button>
+        </form>
+        <p role="status" className="text-[11px] text-[#64748B]">
+          {adminFeedback} The permanent key is sent once to the session endpoint and is not retained. A short-lived
+          session token is kept in memory, sent only with protected actions, and revoked when you
+          select Lock. It is never stored in localStorage or the frontend build.
+        </p>
+      </section>
+
+      {actionError && (
+        <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+          {actionError}
+        </div>
+      )}
 
       {/* Category Filter Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 overflow-x-auto text-xs">

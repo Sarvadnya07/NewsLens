@@ -21,6 +21,8 @@ python scripts/check_doc_routes.py          # this document vs the contract
 
 | Method | Endpoint | Class | Description |
 |---|---|---|---|
+| `POST` | `/api/v1/admin/session` | Administrative | Exchange `X-Admin-Key` for a short-lived operator session. |
+| `DELETE` | `/api/v1/admin/session` | Administrative | Revoke the current `X-Admin-Session` token. |
 | `GET` | `/api/v1/health` | Public | Liveness probe. |
 | `GET` | `/api/v1/health/ready` | Public | Readiness probe (database, model, fact-check index). |
 | `GET` | `/api/v1/dashboard/summary` | Public | Aggregate counts, distributions, and at most 10 recent stories. |
@@ -47,7 +49,7 @@ python scripts/check_doc_routes.py          # this document vs the contract
 | `POST` | `/api/v1/integrations/{provider_id}/refresh` | Administrative | On-demand provider ingestion. |
 | `GET` | `/api/v1/methodology` | Public | Model, dataset, and evaluation documentation. |
 
-¹ Gated only when `REQUIRE_ADMIN_AUTH_FOR_INGESTION=true`; see §3.
+¹ Production always requires admin authentication; development can opt in with `REQUIRE_ADMIN_AUTH_FOR_INGESTION=true`; see §5.
 
 Unauthenticated `POST` operations here are read-only computations over server-side
 data (`/analysis`, `/evidence/search`) or content-addressed upserts (`/articles`);
@@ -135,10 +137,14 @@ every privileged route. It is never re-implemented per router.
 closed):
 
 * `ADMIN_API_KEY` must be configured; otherwise administrative requests return
-  `503 SERVICE_UNAVAILABLE` and startup rejects the configuration when
-  enforcement is enabled.
+  `503 SERVICE_UNAVAILABLE`. Startup rejects a production configuration without
+  the key.
 * `X-Admin-Key` must match, compared in constant time. Missing/blank/wrong →
   `401 UNAUTHORIZED` with `WWW-Authenticate: ApiKey`.
+* An operator may exchange the permanent key at `POST /admin/session` for an
+  opaque, random `X-Admin-Session` token that expires after 15 minutes.
+  The token is held in process memory, accepted by the same policy for
+  privileged routes, and can be revoked with `DELETE /admin/session`.
 * No loopback or forwarding-header bypass exists.
 
 **Development / test** (`APP_ENV=development|test|staging`):
@@ -148,20 +154,23 @@ closed):
   client, **and** `ALLOW_UNAUTHENTICATED_ADMIN_IN_DEV=true` (default),
   **and** `REQUIRE_ADMIN_AUTH_IN_DEV=false` (default).
 * `X-Forwarded-For` and similar headers are ignored, so a remote caller cannot
-  spoof locality. Remote callers always need `X-Admin-Key`.
+  spoof locality. Remote callers need `X-Admin-Key` or a valid `X-Admin-Session`.
 * `REQUIRE_ADMIN_AUTH_IN_DEV=true` removes the bypass during development.
 
-**Ingestion trigger:** `POST /ingestion/refresh` is additionally controlled by
-`REQUIRE_ADMIN_AUTH_FOR_INGESTION` (default `false`) so local development keeps
-working; when enabled it applies the same policy above and adds rate limiting.
-Provider `test`/`refresh` are **always** gated by the policy and always
-rate-limited, because they spend upstream quota.
+**Ingestion trigger:** `POST /ingestion/refresh` always applies the same policy in
+production and is rate-limited there. In development, set
+`REQUIRE_ADMIN_AUTH_FOR_INGESTION=true` to opt in (default `false`), which also
+enables rate limiting. Provider `test`/`refresh` are **always** gated and
+rate-limited because they spend upstream quota.
 
 **Startup validation** rejects: an unknown `APP_ENV`, an `ADMIN_API_KEY` shorter
-than 16 characters, and `REQUIRE_ADMIN_AUTH_FOR_INGESTION=true` without a key.
+than 16 characters, production without an admin key, and
+`REQUIRE_ADMIN_AUTH_FOR_INGESTION=true` without a key.
 
-Secrets never appear in responses or logs: only presence (`[Configured]`) and
-redacted fragments are logged.
+The browser submits the permanent key only to the session exchange endpoint;
+subsequent privileged requests use the short-lived session token. The frontend
+keeps that token in JavaScript memory only, never browser storage. All secrets
+remain out of API responses and logs.
 
 ## 6. Rate limiting
 
@@ -171,7 +180,7 @@ Application rate limiting is deliberately separate from provider quota budgets.
 |---|---|---|
 | `integrations:test` | 30 requests/minute per client | Always |
 | `integrations:refresh` | 30 requests/minute per client | Always |
-| `ingestion:refresh` | 30 requests/minute per client | Only when administrative enforcement is enabled |
+| `ingestion:refresh` | 30 requests/minute per client | Production, or when development enforcement is enabled |
 
 Configure with `ADMIN_RATE_LIMIT_PER_MINUTE`. Exceeding a limit returns
 `429 RATE_LIMITED` with `Retry-After`.

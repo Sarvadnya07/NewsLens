@@ -19,7 +19,16 @@ from fastapi.testclient import TestClient
 
 from backend.api.dependencies import get_news_service
 from backend.api.errors import ERROR_TAXONOMY, problem_type_for
-from backend.main import app, refresh_coordinator
+from backend.config import settings
+from backend.main import (
+    app,
+    ingestion_enforcement_enabled,
+    is_valid_admin_session,
+    issue_admin_session,
+    refresh_coordinator,
+    revoke_admin_session,
+    validate_security_configuration,
+)
 from src.models import NormalizedArticle
 from src.storage.database import DatabaseManager
 
@@ -259,6 +268,75 @@ def test_concurrent_ingestion_refresh_is_rejected(isolated_test_db):
 
     assert response.status_code == 409
     assert response.json()["code"] == "CONFLICT"
+
+
+def test_production_always_enforces_ingestion_admin_auth(isolated_test_db, monkeypatch):
+    """Production must not inherit the development-only ingestion-auth opt-out."""
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "REQUIRE_ADMIN_AUTH_FOR_INGESTION", False)
+    monkeypatch.setattr(settings, "ADMIN_API_KEY", None)
+
+    assert ingestion_enforcement_enabled() is True
+
+    response = TestClient(app).post(
+        "/api/v1/ingestion/refresh",
+        json={"source_type": "rss"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "SERVICE_UNAVAILABLE"
+
+
+def test_production_configuration_requires_admin_key(monkeypatch):
+    """A production deployment without its administrative credential must fail closed."""
+    config = SimpleNamespace(
+        APP_ENV="production",
+        ADMIN_API_KEY=None,
+        REQUIRE_ADMIN_AUTH_FOR_INGESTION=False,
+    )
+
+    with pytest.raises(RuntimeError, match="requires ADMIN_API_KEY"):
+        validate_security_configuration(config)
+
+
+def test_admin_session_exchange_accepts_and_revokes_short_lived_token(monkeypatch):
+    """A permanent key is exchanged once; protected requests can use a revocable session."""
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "ADMIN_API_KEY", "test-admin-key-that-is-long-enough-32")
+    client = TestClient(app)
+
+    login = client.post(
+        "/api/v1/admin/session",
+        headers={"X-Admin-Key": settings.ADMIN_API_KEY},
+    )
+    assert login.status_code == 200
+    token = login.json()["data"]["access_token"]
+    assert token
+    assert token != settings.ADMIN_API_KEY
+    assert login.json()["data"]["expires_in_seconds"] == 900
+    assert is_valid_admin_session(token) is True
+
+    logout = client.delete(
+        "/api/v1/admin/session",
+        headers={"X-Admin-Session": token},
+    )
+    assert logout.status_code == 200
+    assert logout.json()["data"]["revoked"] is True
+    assert is_valid_admin_session(token) is False
+
+    replay = client.delete(
+        "/api/v1/admin/session",
+        headers={"X-Admin-Session": token},
+    )
+    assert replay.status_code == 401
+
+
+def test_admin_session_registry_revokes_unknown_token():
+    """Revocation is idempotent and never creates a session."""
+    token = issue_admin_session()
+    assert is_valid_admin_session(token) is True
+    assert revoke_admin_session(token) is True
+    assert revoke_admin_session(token) is False
 
 
 # ------------------------------------------------------------------- metrics

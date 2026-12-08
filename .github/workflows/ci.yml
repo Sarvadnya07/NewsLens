@@ -19,13 +19,13 @@ jobs:
     steps:
       - name: Check out repository
         # Pin actions/checkout to commit SHA (v4.2.2) to defend against supply-chain tag mutation
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           submodules: false
 
       - name: Set up Python 3.12
         # Pin actions/setup-python to commit SHA (v5.4.0)
-        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -70,8 +70,21 @@ jobs:
       - name: Documentation route parity
         run: python scripts/check_doc_routes.py
 
+      # Model binaries are intentionally git-ignored. Rebuild them from the
+      # tracked LIAR partitions so clean checkouts exercise the real inference path.
+      - name: Bootstrap deterministic ML artifacts
+        run: python -m src.ml.train
+
       - name: Run Pytest suite
         run: pytest tests/ -q
+
+      - name: Validate production Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+
+      - name: Build production Docker images
+        run: docker compose build --pull
 
   frontend:
     name: Frontend Typecheck, Tests & Build
@@ -83,14 +96,14 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           submodules: false
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 24
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Install pnpm
         run: npm install -g pnpm@9
