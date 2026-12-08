@@ -58,16 +58,7 @@ jobs:
       # Fails when the committed contract artifact no longer matches the app,
       # so a response change cannot land without regenerating docs/openapi.json.
       - name: OpenAPI contract drift
-        shell: bash
-        run: |
-          if python scripts/export_openapi.py --check; then
-            exit 0
-          fi
-          echo "::group::Generated OpenAPI contract diff"
-          python scripts/export_openapi.py
-          git --no-pager diff -- docs/openapi.json
-          echo "::endgroup::"
-          exit 1
+        run: python scripts/export_openapi.py --check
 
       # Fails when a backend schema change is not reflected in the frontend
       # transport types in frontend/src/types/api.ts.
