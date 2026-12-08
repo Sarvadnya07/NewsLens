@@ -7,7 +7,7 @@ import api, {
 } from '../services/api';
 
 const getHeader = (request: AxiosRequestConfig, name: string) =>
-  AxiosHeaders.from(request.headers ?? {}).get(name);
+  AxiosHeaders.from(request.headers as AxiosHeaders | undefined).get(name);
 
 describe('admin session transport', () => {
   const requests: AxiosRequestConfig[] = [];
