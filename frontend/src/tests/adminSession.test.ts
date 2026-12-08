@@ -10,7 +10,7 @@ const getHeader = (request: InternalAxiosRequestConfig, name: string) =>
   request.headers.get(name);
 
 describe('admin session transport', () => {
-  const requests: AxiosRequestConfig[] = [];
+  const requests: InternalAxiosRequestConfig[] = [];
   let originalAdapter: AxiosAdapter | undefined;
 
   beforeEach(() => {

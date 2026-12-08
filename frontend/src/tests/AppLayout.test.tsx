@@ -3,6 +3,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
 import { AppLayout } from '../components/layout/AppLayout';
+import { ThemeProvider } from '../context';
+import { newsApi } from '../services/api';
 
 const readyStatus = {
   ready: true,
