@@ -200,6 +200,18 @@ def validate_security_configuration(config=None) -> None:
             "Refusing to start with unauthenticated privileged endpoints."
         )
 
+    if env == "production":
+        if bool(getattr(cfg, "APP_DEBUG", False)):
+            raise RuntimeError(
+                "APP_DEBUG must be false when APP_ENV=production. "
+                "Refusing to start with debug mode enabled in production."
+            )
+        cors_origins = getattr(cfg, "CORS_ORIGINS", []) or []
+        if any(str(origin).strip() == "*" for origin in cors_origins):
+            raise RuntimeError(
+                "CORS_ORIGINS must not contain wildcard '*' in production when credentials are enabled."
+            )
+
 
 def client_host(request: Request) -> str:
     """Transport-level peer host. Forwarding headers are deliberately ignored."""
@@ -278,7 +290,14 @@ def verify_ingestion_access(
     request: Request,
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
 ) -> bool:
-    """Gates ingestion triggers only when administrative enforcement is enabled."""
+    """Gates ingestion triggers with fail-closed security.
+
+    In production: strictly enforces administrative authentication.
+    In development: unauthenticated calls are permitted only when
+    REQUIRE_ADMIN_AUTH_FOR_INGESTION is false and client is on loopback.
+    """
+    if is_production():
+        return verify_admin_access(request=request, x_admin_key=x_admin_key)
     if not ingestion_enforcement_enabled():
         return True
     return verify_admin_access(request=request, x_admin_key=x_admin_key)
@@ -430,8 +449,29 @@ def resolve_request_id(raw_value: Optional[str]) -> str:
     return uuid.uuid4().hex
 
 
+SECURITY_HEADERS: Dict[str, str] = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "X-XSS-Protection": "0",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https:; "
+        "font-src 'self' data:; "
+        "connect-src 'self' http://localhost:* http://127.0.0.1:*; "
+        "frame-ancestors 'none'; "
+        "object-src 'none'; "
+        "base-uri 'self';"
+    ),
+}
+
+
 async def request_context_middleware(request: Request, call_next) -> Response:
-    """Attaches a request id, times the request, and logs its outcome."""
+    """Attaches a request id, security headers, times the request, and logs its outcome."""
     request_id = resolve_request_id(request.headers.get(REQUEST_ID_HEADER))
     request.state.request_id = request_id
     token = request_id_context.set(request_id)
@@ -455,8 +495,20 @@ async def request_context_middleware(request: Request, call_next) -> Response:
     duration_ms = (time.perf_counter() - started) * 1000
     response.headers[REQUEST_ID_HEADER] = request_id
 
+    # Defensive HTTP security headers
+    for header_name, header_val in SECURITY_HEADERS.items():
+        response.headers.setdefault(header_name, header_val)
+
+    if request.url.scheme == "https" or is_production():
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
+
     route = request.scope.get("route")
     route_template = getattr(route, "path", None) or request.url.path
+    from src.observability import global_metrics
+
+    global_metrics.record_request(request.method, route_template, response.status_code, duration_ms)
     access_logger.info(
         "request complete [request_id=%s] %s %s status=%s duration_ms=%.1f",
         request_id,

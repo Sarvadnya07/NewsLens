@@ -10,11 +10,23 @@ Includes automatic secret redaction for safe logging and status reporting.
 
 from __future__ import annotations
 
+import json
 import os
 import re
-from typing import List, Optional
+from typing import Annotated, Any, List, Optional
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+SECRET_KEYS = (
+    "ADMIN_API_KEY",
+    "NEWSDATA_API_KEY",
+    "CURRENTS_API_KEY",
+    "GOOGLE_FACTCHECK_API_KEY",
+    "GUARDIAN_API_KEY",
+    "NYT_API_KEY",
+    "BRAVE_API_KEY",
+)
 
 
 class Settings(BaseSettings):
@@ -25,6 +37,21 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     APP_ENV: str = "development"
     APP_DEBUG: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def load_secret_files(cls, data: Any) -> Any:
+        """Loads secret values from files if `<KEY>_FILE` is defined in env or config."""
+        d = dict(data) if isinstance(data, dict) else {}
+        for key in SECRET_KEYS:
+            file_env = os.environ.get(f"{key}_FILE") or d.get(f"{key}_FILE")
+            if not d.get(key) and file_env and os.path.isfile(file_env):
+                try:
+                    with open(file_env, "r", encoding="utf-8") as f:
+                        d[key] = f.read().strip()
+                except OSError:
+                    pass
+        return d
 
     # ------------------------------------------------------------------
     # Existing Ingestion: NewsData.io
@@ -40,6 +67,22 @@ class Settings(BaseSettings):
     # Existing Ingestion: GDELT 2.0 DOC API
     # ------------------------------------------------------------------
     GDELT_ENABLED: bool = True
+    # Minimum spacing between GDELT calls, enforced durably for every process
+    # sharing the database. GDELT enforces a strict 5.0s rate limit on its server;
+    # 6.0s provides a conservative, safe politeness margin against clock jitter.
+    GDELT_MIN_INTERVAL_SECONDS: float = 6.0
+    GDELT_MAX_RETRIES: int = 3
+    GDELT_BACKOFF_FACTOR: float = 2.0
+    # Cooldown applied after the failure threshold is reached.
+    GDELT_CIRCUIT_COOLDOWN_SECONDS: float = 30.0
+    # Hard ceiling on any cooldown, including one derived from Retry-After, so a
+    # hostile header can never park the provider for hours.
+    GDELT_MAX_COOLDOWN_SECONDS: float = 900.0
+    # Consecutive failed attempts before the circuit opens.
+    GDELT_FAILURE_THRESHOLD: int = 2
+    GDELT_REQUEST_TIMEOUT: float = 25.0
+    GDELT_MAX_RECORDS: int = 250
+    GDELT_DEFAULT_MAX_RECORDS: int = 75
 
     # ------------------------------------------------------------------
     # Additional Aggregator: Currents API
@@ -118,12 +161,29 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------
     # CORS settings
     # ------------------------------------------------------------------
-    CORS_ORIGINS: List[str] = [
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     ]
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, value: Any) -> List[str]:
+        """Accepts JSON arrays or comma-separated origin lists and strips trailing slashes."""
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return []
+            if raw.startswith("["):
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    return [str(item).strip().rstrip("/") for item in parsed if str(item).strip()]
+            return [part.strip().rstrip("/") for part in raw.split(",") if part.strip()]
+        if isinstance(value, list):
+            return [str(item).strip().rstrip("/") for item in value if str(item).strip()]
+        return []
 
 
 settings = Settings()

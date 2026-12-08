@@ -10,22 +10,21 @@ import hashlib
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
 import requests
 
-from src.config import sanitize_text, settings
+from src.config import settings
 from src.ingestion.models import (
     STATUS_DISABLED,
-    STATUS_INVALID_RESPONSE,
-    STATUS_NO_RESULTS,
-    STATUS_PROVIDER_UNAVAILABLE,
     STATUS_QUOTA_EXCEEDED,
-    STATUS_RATE_LIMITED,
-    STATUS_SUCCESS,
-    STATUS_TIMEOUT,
     ProviderFetchResult,
+)
+from src.ingestion.provider_http import (
+    classify_probe_exception,
+    classify_probe_http_failure,
+    dispatch_provider_request,
 )
 from src.ingestion.registry import CANONICAL_CURRENTS_ID, CANONICAL_CURRENTS_NAME
 from src.models import NormalizedArticle, canonicalize_url
@@ -104,46 +103,33 @@ class CurrentsClient:
                     "http_status": 200,
                     "latency_ms": duration_ms,
                 }
-            elif resp.status_code == 401 or resp.status_code == 403:
-                return {
-                    "success": False,
-                    "status": "authentication_failed",
-                    "message": "Invalid Currents API key.",
-                    "http_status": resp.status_code,
-                    "latency_ms": duration_ms,
-                }
-            elif resp.status_code == 429:
-                return {
-                    "success": False,
-                    "status": "rate_limited",
-                    "message": "Currents API quota or rate limit exceeded.",
-                    "http_status": 429,
-                    "latency_ms": duration_ms,
-                }
-            else:
-                return {
-                    "success": False,
-                    "status": "provider_unavailable",
-                    "message": f"Currents API error (HTTP {resp.status_code}).",
-                    "http_status": resp.status_code,
-                    "latency_ms": duration_ms,
-                }
-        except requests.exceptions.Timeout:
-            return {
-                "success": False,
-                "status": "timeout",
-                "message": "Connection to Currents API timed out.",
-                "http_status": None,
-                "latency_ms": (time.perf_counter() - start) * 1000,
-            }
+            return classify_probe_http_failure(
+                resp.status_code,
+                duration_ms,
+                auth_codes=(401, 403),
+                auth_message="Invalid Currents API key.",
+                rate_limit_message="Currents API quota or rate limit exceeded.",
+                unavailable_prefix="Currents API error",
+            )
         except Exception as exc:
-            return {
-                "success": False,
-                "status": "error",
-                "message": sanitize_text(str(exc)),
-                "http_status": None,
-                "latency_ms": (time.perf_counter() - start) * 1000,
-            }
+            return classify_probe_exception(
+                exc,
+                start,
+                timeout_message="Connection to Currents API timed out.",
+            )
+
+    def _disabled_result(self, error_message: str) -> ProviderFetchResult:
+        return ProviderFetchResult(
+            source_id=CANONICAL_CURRENTS_ID,
+            source_name=CANONICAL_CURRENTS_NAME,
+            source_type="currents",
+            status=STATUS_DISABLED,
+            articles=[],
+            items_count=0,
+            duration_ms=0.0,
+            error_message=error_message,
+            http_status=None,
+        )
 
     def fetch_profile(
         self,
@@ -157,32 +143,10 @@ class CurrentsClient:
         start_time = time.perf_counter()
 
         if not self.is_configured:
-            return ProviderFetchResult(
-                source_id=CANONICAL_CURRENTS_ID,
-                source_name=CANONICAL_CURRENTS_NAME,
-                source_type="currents",
-                status=STATUS_DISABLED,
-                articles=[],
-                items_count=0,
-                duration_ms=0.0,
-                error_message="Currents API key is not configured.",
-                http_status=None,
-            )
-
+            return self._disabled_result("Currents API key is not configured.")
         if not settings.CURRENTS_ENABLED:
-            return ProviderFetchResult(
-                source_id=CANONICAL_CURRENTS_ID,
-                source_name=CANONICAL_CURRENTS_NAME,
-                source_type="currents",
-                status=STATUS_DISABLED,
-                articles=[],
-                items_count=0,
-                duration_ms=0.0,
-                error_message="Currents provider is disabled in settings.",
-                http_status=None,
-            )
+            return self._disabled_result("Currents provider is disabled in settings.")
 
-        # Quota reservation check
         reservation_id: Optional[int] = None
         if self.db:
             allowed, reason, reservation_id = self.db.reserve_provider_budget(
@@ -207,139 +171,33 @@ class CurrentsClient:
 
         headers = {"Authorization": (self.api_key or "").strip()}
         params: Dict[str, Any] = {"language": language or "en"}
-
         if profile == "currents_india":
             params["country"] = "IN"
             story_geo = "India"
         else:
             story_geo = "Global"
-
         if query and query.strip():
             params["keywords"] = query.strip()
         if category and category.strip():
             params["category"] = category.strip()
 
-        articles: List[NormalizedArticle] = []
-        req_dispatched = False
-
-        try:
-            req_dispatched = True
-            resp = requests.get(
-                CURRENTS_API_URL,
-                headers=headers,
-                params=params,
-                timeout=self.request_timeout,
-            )
-            duration = (time.perf_counter() - start_time) * 1000
-
-            if resp.status_code == 200:
-                data = resp.json()
-                raw_news = data.get("news", [])
-                for item in raw_news:
-                    norm = self._normalize_article(item, profile, story_geo)
-                    if norm:
-                        articles.append(norm)
-
-                if self.db and reservation_id:
-                    self.db.finalize_provider_request(
-                        reservation_id=reservation_id,
-                        status_code=200,
-                        outcome="success" if articles else "no_results",
-                        credits_consumed=1,
-                        latency_ms=duration,
-                    )
-
-                status = STATUS_SUCCESS if articles else STATUS_NO_RESULTS
-                return ProviderFetchResult(
-                    source_id=CANONICAL_CURRENTS_ID,
-                    source_name=CANONICAL_CURRENTS_NAME,
-                    source_type="currents",
-                    status=status,
-                    articles=articles,
-                    items_count=len(articles),
-                    duration_ms=duration,
-                    http_status=200,
-                )
-            elif resp.status_code == 429:
-                if self.db and reservation_id:
-                    self.db.finalize_provider_request(
-                        reservation_id=reservation_id,
-                        status_code=429,
-                        outcome="rate_limited",
-                        credits_consumed=1,
-                        latency_ms=duration,
-                    )
-                return ProviderFetchResult(
-                    source_id=CANONICAL_CURRENTS_ID,
-                    source_name=CANONICAL_CURRENTS_NAME,
-                    source_type="currents",
-                    status=STATUS_RATE_LIMITED,
-                    articles=[],
-                    items_count=0,
-                    duration_ms=duration,
-                    error_message="Currents API rate limit exceeded.",
-                    http_status=429,
-                )
-            else:
-                if self.db and reservation_id:
-                    self.db.finalize_provider_request(
-                        reservation_id=reservation_id,
-                        status_code=resp.status_code,
-                        outcome="provider_error",
-                        credits_consumed=1,
-                        latency_ms=duration,
-                    )
-                return ProviderFetchResult(
-                    source_id=CANONICAL_CURRENTS_ID,
-                    source_name=CANONICAL_CURRENTS_NAME,
-                    source_type="currents",
-                    status=STATUS_PROVIDER_UNAVAILABLE,
-                    articles=[],
-                    items_count=0,
-                    duration_ms=duration,
-                    error_message=f"Currents API returned HTTP {resp.status_code}",
-                    http_status=resp.status_code,
-                )
-        except requests.exceptions.Timeout:
-            dur = (time.perf_counter() - start_time) * 1000
-            if self.db and reservation_id:
-                self.db.finalize_provider_request(
-                    reservation_id=reservation_id,
-                    status_code=None,
-                    outcome="timeout",
-                    credits_consumed=1,
-                    latency_ms=dur,
-                )
-            return ProviderFetchResult(
-                source_id=CANONICAL_CURRENTS_ID,
-                source_name=CANONICAL_CURRENTS_NAME,
-                source_type="currents",
-                status=STATUS_TIMEOUT,
-                articles=[],
-                items_count=0,
-                duration_ms=dur,
-                error_message="Currents API request timed out.",
-            )
-        except Exception as exc:
-            dur = (time.perf_counter() - start_time) * 1000
-            if self.db and reservation_id:
-                self.db.finalize_provider_request(
-                    reservation_id=reservation_id,
-                    status_code=None,
-                    outcome="error" if req_dispatched else "canceled",
-                    credits_consumed=1 if req_dispatched else 0,
-                    latency_ms=dur,
-                )
-            return ProviderFetchResult(
-                source_id=CANONICAL_CURRENTS_ID,
-                source_name=CANONICAL_CURRENTS_NAME,
-                source_type="currents",
-                status=STATUS_INVALID_RESPONSE,
-                articles=[],
-                items_count=0,
-                duration_ms=dur,
-                error_message=sanitize_text(str(exc)),
-            )
+        return dispatch_provider_request(
+            http_get=requests.get,
+            url=CURRENTS_API_URL,
+            headers=headers,
+            params=params,
+            timeout=self.request_timeout,
+            source_id=CANONICAL_CURRENTS_ID,
+            source_name=CANONICAL_CURRENTS_NAME,
+            source_type="currents",
+            extract_items=lambda data: data.get("news", []),
+            normalize_item=lambda item: self._normalize_article(item, profile, story_geo),
+            db=self.db,
+            reservation_id=reservation_id,
+            rate_limit_message="Currents API rate limit exceeded.",
+            timeout_message="Currents API request timed out.",
+            error_prefix="Currents API",
+        )
 
     def _normalize_article(
         self, item: Dict[str, Any], profile: str, story_geo: str

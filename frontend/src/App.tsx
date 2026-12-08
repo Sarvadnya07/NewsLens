@@ -1,25 +1,35 @@
 import React, { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ThemeProvider } from './context';
 import { AppLayout } from './components/layout/AppLayout';
+import { LoadingSkeleton } from './components/ui/LoadingSkeleton';
 
+// Code-split pages for performance optimization
 const DashboardPage = React.lazy(() =>
-  import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })),
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
 );
 const NewsMonitorPage = React.lazy(() =>
-  import('./pages/NewsMonitorPage').then((module) => ({ default: module.NewsMonitorPage })),
+  import('./pages/NewsMonitorPage').then((m) => ({ default: m.NewsMonitorPage }))
 );
 const AnalyzeArticlePage = React.lazy(() =>
-  import('./pages/AnalyzeArticlePage').then((module) => ({ default: module.AnalyzeArticlePage })),
+  import('./pages/AnalyzeArticlePage').then((m) => ({ default: m.AnalyzeArticlePage }))
 );
 const EvidenceCoveragePage = React.lazy(() =>
-  import('./pages/EvidenceCoveragePage').then((module) => ({ default: module.EvidenceCoveragePage })),
+  import('./pages/EvidenceCoveragePage').then((m) => ({ default: m.EvidenceCoveragePage }))
 );
 const IntegrationsPage = React.lazy(() =>
-  import('./pages/IntegrationsPage').then((module) => ({ default: module.IntegrationsPage })),
+  import('./pages/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage }))
 );
 const MethodologyPage = React.lazy(() =>
-  import('./pages/MethodologyPage').then((module) => ({ default: module.MethodologyPage })),
+  import('./pages/MethodologyPage').then((m) => ({ default: m.MethodologyPage }))
+);
+
+const PageLoader: React.FC = () => (
+  <div className="space-y-6 p-4">
+    <div className="h-10 w-48 bg-slate-200 dark:bg-slate-800 rounded-lg animate-pulse" />
+    <LoadingSkeleton count={3} className="h-28 rounded-xl" />
+  </div>
 );
 
 const queryClient = new QueryClient({
@@ -44,23 +54,65 @@ const WorkspaceLoadingFallback: React.FC = () => (
 
 export const App: React.FC = () => {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <Suspense fallback={<WorkspaceLoadingFallback />}>
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
           <Routes>
             <Route path="/" element={<AppLayout />}>
-              <Route index element={<DashboardPage />} />
-              <Route path="news" element={<NewsMonitorPage />} />
-              <Route path="analyze" element={<AnalyzeArticlePage />} />
-              <Route path="evidence" element={<EvidenceCoveragePage />} />
-              <Route path="integrations" element={<IntegrationsPage />} />
-              <Route path="methodology" element={<MethodologyPage />} />
+              <Route
+                index
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <DashboardPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="news"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <NewsMonitorPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="analyze"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <AnalyzeArticlePage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="evidence"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <EvidenceCoveragePage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="integrations"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <IntegrationsPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="methodology"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <MethodologyPage />
+                  </Suspense>
+                }
+              />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
-        </Suspense>
-      </BrowserRouter>
-    </QueryClientProvider>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </ThemeProvider>
   );
 };
 

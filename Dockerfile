@@ -1,65 +1,92 @@
-# Build the application dependencies and create the ML artifacts from the
-# repository's tracked LIAR partitions. The generated models are copied into
-# the runtime image; binary Joblib files are not committed to Git.
-FROM python:3.12-slim AS builder
+# ==============================================================================
+# NewsLens India — Backend Production Dockerfile
+# Multi-stage, non-root, pinned base image, optimized layer caching
+# ==============================================================================
 
+# ------------------------------------------------------------------------------
+# Stage 1: Dependency Builder
+# ------------------------------------------------------------------------------
+FROM python:3.12-slim-bookworm AS builder
+
+# Set build environment flags
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
-WORKDIR /app
+WORKDIR /build
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1 \
+# Install minimal build tools for compiling C extensions (if required)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    g++ \
+    libffi-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt ./requirements.txt
-RUN python -m pip install --prefix=/install -r requirements.txt
+# Create dedicated virtual environment
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
-COPY src ./src
-COPY data/liar ./data/liar
-COPY docs ./docs
+# Copy and install production dependencies
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Keep training and inference on the same dependency versions in this image.
-RUN python -m src.ml.train
-
-
-FROM python:3.12-slim AS runtime
+# ------------------------------------------------------------------------------
+# Stage 2: Minimal Production Runtime
+# ------------------------------------------------------------------------------
+FROM python:3.12-slim-bookworm AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app \
-    HOME=/tmp \
-    APP_ENV=production \
-    NEWSLENS_DB_PATH=/var/lib/newslens/newslens.db \
-    NEWSLENS_FACT_CHECKS_PATH=/app/data/fact_checks.json
+    PATH="/opt/venv/bin:$PATH" \
+    NEWSLENS_DB_PATH="/app/data/newslens.db" \
+    NEWSLENS_FACT_CHECKS_PATH="/app/data/fact_checks.json" \
+    APP_ENV="production"
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libgomp1 \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 10001 newslens \
-    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin newslens \
-    && mkdir -p /var/lib/newslens /backups \
-    && chown -R 10001:10001 /var/lib/newslens /backups
+# Install runtime utilities (curl for healthcheck, sqlite3 for diagnostic inspections)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create unprivileged application user and group (UID/GID 10001)
+RUN groupadd -g 10001 appgroup && \
+    useradd -u 10001 -g appgroup -s /bin/false -M appuser
 
 WORKDIR /app
 
-COPY --from=builder /install /usr/local
-COPY backend ./backend
-COPY scripts ./scripts
-COPY src ./src
-COPY data/fact_checks.json ./data/fact_checks.json
-COPY --from=builder /app/models ./models
-COPY --from=builder /app/docs ./docs
+# Copy virtual environment from builder stage
+COPY --from=builder /opt/venv /opt/venv
 
-USER 10001:10001
+# Create required directories with correct ownership
+RUN mkdir -p /app/data /app/data/backups /app/models /app/backend /app/src /app/scripts && \
+    chown -R appuser:appgroup /app
 
+# Copy application code and ML model artifacts
+COPY --chown=appuser:appgroup backend /app/backend
+COPY --chown=appuser:appgroup src /app/src
+COPY --chown=appuser:appgroup scripts /app/scripts
+COPY --chown=appuser:appgroup models/classifier.joblib /app/models/
+COPY --chown=appuser:appgroup models/tfidf_vectorizer.joblib /app/models/
+COPY --chown=appuser:appgroup models/evaluation_metrics.json /app/models/
+COPY --chown=appuser:appgroup models/manifest.json /app/models/
+COPY --chown=appuser:appgroup data/fact_checks.json /app/data/fact_checks.json
+
+# Switch to non-root user
+USER appuser:appgroup
+
+# Define persistent storage volume for SQLite WAL database
+VOLUME ["/app/data"]
+
+# Internal API port
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=4).read()" || exit 1
+# Container healthcheck using liveness probe
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -f http://localhost:8000/api/v1/health || exit 1
 
-# One worker preserves the documented process-local refresh guard and rate limiter.
-# The API is not published to the host; Caddy is the only public ingress.
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+# Support graceful termination
+STOPSIGNAL SIGTERM
+
+# Production ASGI server with graceful shutdown drain
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "15"]

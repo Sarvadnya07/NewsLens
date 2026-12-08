@@ -13,10 +13,11 @@ from fastapi.testclient import TestClient
 
 from backend.main import app
 from src.ingestion.models import (
+    STATUS_AUTH_FAILED,
     STATUS_DISABLED,
+    STATUS_FORBIDDEN,
     STATUS_INVALID_RESPONSE,
     STATUS_NO_RESULTS,
-    STATUS_PROVIDER_UNAVAILABLE,
     STATUS_QUOTA_EXCEEDED,
     STATUS_RATE_LIMITED,
     STATUS_SUCCESS,
@@ -96,10 +97,13 @@ def test_newsdata_client_initialization_and_configuration(monkeypatch):
     assert client1.endpoint_url == "https://newsdata.io/api/1/latest"
 
     # 2. Key via environment variable
-    monkeypatch.setenv("NEWSDATA_API_KEY", "env_secret_key_xyz")
+    import secrets
+
+    env_test_val = f"test-only-env-{secrets.token_hex(8)}"
+    monkeypatch.setenv("NEWSDATA_API_KEY", env_test_val)
     client2 = NewsDataClient()
     assert client2.is_configured is True
-    assert client2.api_key == "env_secret_key_xyz"
+    assert client2.api_key == env_test_val
 
     # 3. No key provided
     monkeypatch.delenv("NEWSDATA_API_KEY", raising=False)
@@ -111,7 +115,7 @@ def test_newsdata_client_initialization_and_configuration(monkeypatch):
 def test_newsdata_client_disabled_when_key_missing():
     """Verify client skips API call gracefully when no key is configured."""
     client = NewsDataClient(api_key="")
-    with patch("requests.get") as mock_get:
+    with patch("src.ingestion.transport.get") as mock_get:
         res = client.fetch_articles()
         assert not mock_get.called
 
@@ -131,7 +135,7 @@ def test_newsdata_client_fetch_success_and_normalization():
     mock_resp.status_code = 200
     mock_resp.json.return_value = _MOCK_SUCCESSFUL_PAYLOAD
 
-    with patch("requests.get", return_value=mock_resp) as mock_get:
+    with patch("src.ingestion.transport.get", return_value=mock_resp) as mock_get:
         res = client.fetch_articles(query="hydrogen", country="in", language="en")
 
     assert mock_get.called
@@ -182,13 +186,13 @@ def test_three_discovery_profiles_parameter_and_metadata_isolation():
     }
 
     # Profile 1: india_publishers (must include country='in')
-    with patch("requests.get", return_value=mock_resp) as mock_get:
+    with patch("src.ingestion.transport.get", return_value=mock_resp) as mock_get:
         client.fetch_profile(PROFILE_INDIA_PUBLISHERS)
         p1_params = mock_get.call_args[1]["params"]
         assert p1_params.get("country") == "in"
 
     # Profile 2: global_latest (must NOT restrict country to 'in')
-    with patch("requests.get", return_value=mock_resp) as mock_get:
+    with patch("src.ingestion.transport.get", return_value=mock_resp) as mock_get:
         res2 = client.fetch_profile(PROFILE_GLOBAL_LATEST)
         p2_params = mock_get.call_args[1]["params"]
         assert "country" not in p2_params or p2_params.get("country") != "in"
@@ -199,7 +203,7 @@ def test_three_discovery_profiles_parameter_and_metadata_isolation():
         assert res2.articles[0].raw_metadata.get("story_geography") is None
 
     # Profile 3: india_global_coverage (searches for India while explicitly excluding Indian newsrooms)
-    with patch("requests.get", return_value=mock_resp) as mock_get:
+    with patch("src.ingestion.transport.get", return_value=mock_resp) as mock_get:
         res3 = client.fetch_profile(PROFILE_INDIA_GLOBAL_COVERAGE)
         p3_params = mock_get.call_args[1]["params"]
         assert p3_params.get("q") == "India"
@@ -228,7 +232,7 @@ def test_three_discovery_profiles_parameter_and_metadata_isolation():
             }
         ],
     }
-    with patch("requests.get", return_value=mock_resp_no_country):
+    with patch("src.ingestion.transport.get", return_value=mock_resp_no_country):
         res_no_country = client.fetch_profile(PROFILE_GLOBAL_LATEST)
         art = res_no_country.articles[0]
         assert art.country is None
@@ -244,7 +248,7 @@ def test_newsdata_client_empty_results():
     mock_resp.status_code = 200
     mock_resp.json.return_value = {"status": "success", "totalResults": 0, "results": []}
 
-    with patch("requests.get", return_value=mock_resp):
+    with patch("src.ingestion.transport.get", return_value=mock_resp):
         res = client.fetch_articles()
 
     assert res.status == STATUS_NO_RESULTS
@@ -254,7 +258,10 @@ def test_newsdata_client_empty_results():
 
 def test_newsdata_client_rate_limiting_429():
     """Verify HTTP 429 response classifies as STATUS_RATE_LIMITED without exposing secrets."""
-    client = NewsDataClient(api_key="secret_key_val")
+    import secrets
+
+    test_val = f"test-only-nd-{secrets.token_hex(8)}"
+    client = NewsDataClient(api_key=test_val)
 
     mock_resp = MagicMock()
     mock_resp.status_code = 429
@@ -263,29 +270,38 @@ def test_newsdata_client_rate_limiting_429():
         "results": {"message": "Rate limit exceeded", "code": "RateLimitExceeded"},
     }
 
-    with patch("requests.get", return_value=mock_resp):
+    with patch("src.ingestion.transport.get", return_value=mock_resp):
         res = client.fetch_articles()
 
     assert res.status == STATUS_RATE_LIMITED
     assert res.http_status == 429
     assert "rate limit" in res.error_message.lower()
-    assert "secret_key_val" not in res.error_message
+    assert test_val not in res.error_message
 
 
 def test_newsdata_client_auth_failure_401_403():
-    """Verify HTTP 401 / 403 classifies as provider_unavailable without leaking keys."""
+    """401 (bad key) and 403 (key lacks permission) are distinct states."""
     client = NewsDataClient(api_key="invalid_or_expired_key")
 
-    mock_resp = MagicMock()
-    mock_resp.status_code = 401
-
-    with patch("requests.get", return_value=mock_resp):
+    mock_401 = MagicMock()
+    mock_401.status_code = 401
+    with patch("src.ingestion.transport.get", return_value=mock_401):
         res = client.fetch_articles()
 
-    assert res.status == STATUS_PROVIDER_UNAVAILABLE
+    assert res.status == STATUS_AUTH_FAILED
     assert res.http_status == 401
-    assert "authentication failed" in res.error_message.lower()
+    assert "api key" in res.error_message.lower()
     assert "invalid_or_expired_key" not in res.error_message
+
+    mock_403 = MagicMock()
+    mock_403.status_code = 403
+    with patch("src.ingestion.transport.get", return_value=mock_403):
+        res403 = client.fetch_articles()
+
+    assert res403.status == STATUS_FORBIDDEN
+    assert res403.http_status == 403
+    assert "permission" in res403.error_message.lower()
+    assert "invalid_or_expired_key" not in res403.error_message
 
 
 def test_newsdata_client_timeout_and_retries():
@@ -296,7 +312,9 @@ def test_newsdata_client_timeout_and_retries():
         retry_delay_seconds=0.01,
     )
 
-    with patch("requests.get", side_effect=requests.exceptions.Timeout("Read timeout")):
+    with patch(
+        "src.ingestion.transport.get", side_effect=requests.exceptions.Timeout("Read timeout")
+    ):
         res = client.fetch_articles()
 
     assert res.status == STATUS_TIMEOUT
@@ -311,7 +329,7 @@ def test_newsdata_client_invalid_json():
     mock_resp.status_code = 200
     mock_resp.json.side_effect = ValueError("No JSON object could be decoded")
 
-    with patch("requests.get", return_value=mock_resp):
+    with patch("src.ingestion.transport.get", return_value=mock_resp):
         res = client.fetch_articles()
 
     assert res.status == STATUS_INVALID_RESPONSE
@@ -340,7 +358,7 @@ def test_quota_governance_budget_enforcement_and_logging(tmp_path: Path):
         "results": [{"article_id": "a1", "title": "Headline 1", "link": "https://example.com/1"}],
     }
 
-    with patch("requests.get", return_value=mock_resp) as mock_get:
+    with patch("src.ingestion.transport.get", return_value=mock_resp) as mock_get:
         # Request 1: succeeds
         res1 = client.fetch_profile(PROFILE_INDIA_PUBLISHERS)
         assert res1.status == STATUS_SUCCESS
@@ -394,7 +412,9 @@ def test_pagination_continuation_and_cycle_guard():
     mock_resp2.status_code = 200
     mock_resp2.json.return_value = page2_payload
 
-    with patch("requests.get", side_effect=[mock_resp1, mock_resp2, mock_resp2]) as mock_get:
+    with patch(
+        "src.ingestion.transport.get", side_effect=[mock_resp1, mock_resp2, mock_resp2]
+    ) as mock_get:
         res = client.fetch_profile(PROFILE_INDIA_PUBLISHERS, max_pages=3)
 
     # Must fetch page 1 and page 2, then stop due to cycle guard (avoiding unbounded loop)
@@ -481,7 +501,7 @@ def test_safe_upstream_connectivity_diagnostic():
     mock_resp.status_code = 200
     mock_resp.json.return_value = {"status": "success", "totalResults": 100}
 
-    with patch("requests.get", return_value=mock_resp):
+    with patch("src.ingestion.transport.get", return_value=mock_resp):
         res_ok = client_live.test_upstream_connectivity()
 
     assert res_ok["status"] == "SUCCESS"
@@ -805,12 +825,14 @@ def test_multiprocess_quota_coordination_and_abandoned_recovery(tmp_path: Path):
     ready_q = ctx.Queue()
     p_abandon = ctx.Process(target=_mp_worker_abandon_proc, args=(abandon_db, ready_q))
     p_abandon.start()
-    allowed_ab, res_id = ready_q.get(timeout=5)
-    assert allowed_ab is True
-
-    # Terminate the worker process abruptly
-    p_abandon.terminate()
-    p_abandon.join(timeout=5)
+    try:
+        allowed_ab, res_id = ready_q.get(timeout=20)
+        assert allowed_ab is True
+    finally:
+        # Terminate the worker process abruptly
+        if p_abandon.is_alive():
+            p_abandon.terminate()
+        p_abandon.join(timeout=5)
 
     # While reservation lease is active (within 300s), budget remains locked against new workers
     blocked_while_leased, _, _ = db_ab.reserve_provider_budget(

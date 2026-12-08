@@ -6,7 +6,9 @@ in the `schema_migrations` table.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import sqlite3
 from datetime import datetime, timezone
 from typing import Callable, List, Tuple
@@ -222,6 +224,7 @@ def _migration_004_add_effective_date_index(conn: sqlite3.Connection) -> None:
     - Add an expression index matching the effective-date ordering used by every
       article listing. Without it, ORDER BY falls back to a full scan plus a
       temporary B-tree, which grows linearly with the article ledger.
+    - Add index on articles(url) to accelerate canonical URL lookups and deduplication.
     """
     cursor = conn.cursor()
     if _table_exists(conn, "articles"):
@@ -229,6 +232,237 @@ def _migration_004_add_effective_date_index(conn: sqlite3.Connection) -> None:
             "CREATE INDEX IF NOT EXISTS idx_articles_effective_date "
             "ON articles(COALESCE(NULLIF(published_at, ''), ingested_at) DESC, id ASC)"
         )
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_articles_url ON articles(url)")
+
+
+def _migration_005_add_runtime_tables(conn: sqlite3.Connection) -> None:
+    """Migration 005:
+    - Add 'provider_runtime_state' table for circuit breaker and rate limiting.
+    - Add 'ingestion_runs' table for orchestration tracking.
+    - Add 'feed_cache' table for RSS conditional request caching.
+    """
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS provider_runtime_state (
+            provider_id TEXT PRIMARY KEY,
+            circuit_state TEXT NOT NULL DEFAULT 'closed',
+            consecutive_failures INTEGER NOT NULL DEFAULT 0,
+            circuit_until TEXT,
+            last_request_at TEXT,
+            last_outcome TEXT
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS ingestion_runs (
+            execution_id TEXT PRIMARY KEY,
+            scope TEXT NOT NULL,
+            trigger TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            stale_after_at TEXT,
+            status TEXT NOT NULL DEFAULT 'running',
+            duration_seconds REAL,
+            detail TEXT,
+            articles_received INTEGER DEFAULT 0,
+            articles_inserted INTEGER DEFAULT 0
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ingestion_runs_status ON ingestion_runs(status)")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS feed_cache (
+            url TEXT PRIMARY KEY,
+            etag TEXT,
+            status TEXT NOT NULL,
+            last_modified TEXT,
+            fetched_at TEXT NOT NULL
+        )
+    """)
+
+
+def _seed_fact_check_claims_from_json(conn: sqlite3.Connection) -> None:
+    """Seeds historical accredited fact-check claims from data/fact_checks.json into SQLite."""
+    data_path = os.environ.get(
+        "NEWSLENS_FACT_CHECKS_PATH", os.path.join("data", "fact_checks.json")
+    )
+    if not os.path.exists(data_path):
+        return
+    try:
+        with open(data_path, "r", encoding="utf-8") as f:
+            records = json.load(f)
+        if not isinstance(records, list):
+            return
+
+        cursor = conn.cursor()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for item in records:
+            claim_id = str(item.get("claim_id", "")).strip()
+            if not claim_id:
+                continue
+            claim_text = str(item.get("claim", "")).strip()
+            if not claim_text:
+                continue
+            verdict = str(item.get("verdict", "")).strip()
+            claimant = str(item.get("claimant", "")).strip() or None
+            fact_checker = str(item.get("fact_checker", "")).strip() or "Unknown Watchdog"
+            review_date = str(item.get("review_date", "")).strip() or None
+            source_url = str(item.get("source_url", "")).strip() or ""
+            explanation = str(item.get("explanation", "")).strip()
+
+            meta = {
+                "explanation": explanation,
+                "seeded_from": "data/fact_checks.json",
+            }
+            cursor.execute(
+                """
+                INSERT OR IGNORE INTO fact_check_claims (
+                    id, claim_text, claimant, claim_date, rating_text,
+                    rating_standardized, publisher_name, publisher_site,
+                    fact_check_url, review_date, language_code,
+                    matched_article_id, retrieved_at, raw_metadata
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    claim_id,
+                    claim_text,
+                    claimant,
+                    review_date,
+                    verdict,
+                    verdict.lower(),
+                    fact_checker,
+                    None,
+                    source_url,
+                    review_date,
+                    "en",
+                    None,
+                    now_iso,
+                    json.dumps(meta),
+                ),
+            )
+    except Exception as exc:
+        logger.warning("Could not seed fact_check_claims from JSON: %s", exc)
+
+
+def _migration_006_add_fts5_search(conn: sqlite3.Connection) -> None:
+    """Migration 006:
+    - Verify FTS5 extension availability in runtime SQLite.
+    - Create 'articles_fts' virtual table with unicode61 tokenizer.
+    - Create insert, update, and delete triggers keeping 'articles_fts' synchronized with 'articles'.
+    - Backfill all existing articles into 'articles_fts'.
+    - Create 'fact_check_claims_fts' virtual table with unicode61 tokenizer.
+    - Create insert, update, and delete triggers keeping 'fact_check_claims_fts' synchronized with 'fact_check_claims'.
+    - Seed 'fact_check_claims' from data/fact_checks.json if available.
+    - Backfill 'fact_check_claims_fts'.
+    """
+    cursor = conn.cursor()
+
+    # 1. Verify FTS5 capability in runtime
+    try:
+        cursor.execute("CREATE VIRTUAL TABLE IF NOT EXISTS _test_fts5 USING fts5(x)")
+        cursor.execute("DROP TABLE _test_fts5")
+    except sqlite3.OperationalError as exc:
+        logger.error("SQLite FTS5 extension is not available in runtime: %s", exc)
+        raise RuntimeError(
+            "SQLite FTS5 is required but not supported by the runtime SQLite library"
+        ) from exc
+
+    # 2. Setup articles_fts
+    if _table_exists(conn, "articles"):
+        cursor.execute("""
+            CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
+                id UNINDEXED,
+                title,
+                summary,
+                publisher,
+                tokenize = 'unicode61 remove_diacritics 2'
+            )
+        """)
+
+        # Triggers for articles_fts
+        cursor.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_articles_ai AFTER INSERT ON articles BEGIN
+                INSERT INTO articles_fts(id, title, summary, publisher)
+                VALUES (new.id, new.title, COALESCE(new.summary, ''), COALESCE(new.publisher, ''));
+            END
+        """)
+        cursor.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_articles_au AFTER UPDATE ON articles BEGIN
+                DELETE FROM articles_fts WHERE id = old.id;
+                INSERT INTO articles_fts(id, title, summary, publisher)
+                VALUES (new.id, new.title, COALESCE(new.summary, ''), COALESCE(new.publisher, ''));
+            END
+        """)
+        cursor.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_articles_ad AFTER DELETE ON articles BEGIN
+                DELETE FROM articles_fts WHERE id = old.id;
+            END
+        """)
+
+        # Backfill existing articles into articles_fts
+        cursor.execute("""
+            INSERT INTO articles_fts(id, title, summary, publisher)
+            SELECT id, title, COALESCE(summary, ''), COALESCE(publisher, '')
+            FROM articles
+            WHERE id NOT IN (SELECT id FROM articles_fts)
+        """)
+
+    # 3. Setup fact_check_claims_fts
+    if _table_exists(conn, "fact_check_claims"):
+        cursor.execute("""
+            CREATE VIRTUAL TABLE IF NOT EXISTS fact_check_claims_fts USING fts5(
+                id UNINDEXED,
+                claim_text,
+                claimant,
+                explanation,
+                publisher_name,
+                tokenize = 'unicode61 remove_diacritics 2'
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_fact_check_claims_ai AFTER INSERT ON fact_check_claims BEGIN
+                INSERT INTO fact_check_claims_fts(id, claim_text, claimant, explanation, publisher_name)
+                VALUES (
+                    new.id,
+                    new.claim_text,
+                    COALESCE(new.claimant, ''),
+                    COALESCE(json_extract(new.raw_metadata, '$.explanation'), ''),
+                    COALESCE(new.publisher_name, '')
+                );
+            END
+        """)
+        cursor.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_fact_check_claims_au AFTER UPDATE ON fact_check_claims BEGIN
+                DELETE FROM fact_check_claims_fts WHERE id = old.id;
+                INSERT INTO fact_check_claims_fts(id, claim_text, claimant, explanation, publisher_name)
+                VALUES (
+                    new.id,
+                    new.claim_text,
+                    COALESCE(new.claimant, ''),
+                    COALESCE(json_extract(new.raw_metadata, '$.explanation'), ''),
+                    COALESCE(new.publisher_name, '')
+                );
+            END
+        """)
+        cursor.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_fact_check_claims_ad AFTER DELETE ON fact_check_claims BEGIN
+                DELETE FROM fact_check_claims_fts WHERE id = old.id;
+            END
+        """)
+
+        # Seed fact_check_claims from data/fact_checks.json
+        _seed_fact_check_claims_from_json(conn)
+
+        # Backfill fact_check_claims_fts
+        cursor.execute("""
+            INSERT INTO fact_check_claims_fts(id, claim_text, claimant, explanation, publisher_name)
+            SELECT
+                id,
+                claim_text,
+                COALESCE(claimant, ''),
+                COALESCE(json_extract(raw_metadata, '$.explanation'), ''),
+                COALESCE(publisher_name, '')
+            FROM fact_check_claims
+            WHERE id NOT IN (SELECT id FROM fact_check_claims_fts)
+        """)
 
 
 MIGRATION_REGISTRY: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
@@ -236,6 +470,8 @@ MIGRATION_REGISTRY: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] 
     (2, "002_add_discoveries_and_quotas", _migration_002_add_discoveries_and_quotas),
     (3, "003_add_fact_check_claims", _migration_003_add_fact_check_claims),
     (4, "004_add_effective_date_index", _migration_004_add_effective_date_index),
+    (5, "005_add_runtime_tables", _migration_005_add_runtime_tables),
+    (6, "006_add_fts5_search", _migration_006_add_fts5_search),
 ]
 
 

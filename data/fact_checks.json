@@ -5,9 +5,13 @@
     "verdict": "Fake",
     "claimant": "Viral WhatsApp and Telegram Messages",
     "fact_checker": "PIB Fact Check (India)",
+    "organization_type": "government_press_bureau",
+    "verification_source": "Press Information Bureau, Ministry of Information & Broadcasting, Government of India",
+    "accreditation_details": "Official Government of India verification unit. Not an IFCN signatory.",
     "review_date": "2026-02-14",
     "source_url": "https://pib.gov.in/factcheck",
-    "explanation": "No such scheme has been launched by the Ministry of Education. The viral link is a phishing site designed to harvest personal information."
+    "explanation": "No such scheme has been launched by the Ministry of Education. The viral link is a phishing site designed to harvest personal information.",
+    "copyright_notice": "Public domain government communication reproduced under fair dealing."
   },
   {
     "claim_id": "pib_002",
@@ -15,9 +19,13 @@
     "verdict": "Fake",
     "claimant": "Viral Social Media Video",
     "fact_checker": "PIB Fact Check (India)",
+    "organization_type": "government_press_bureau",
+    "verification_source": "Press Information Bureau, Ministry of Information & Broadcasting, Government of India",
+    "accreditation_details": "Official Government of India verification unit. Not an IFCN signatory.",
     "review_date": "2026-01-20",
     "source_url": "https://pib.gov.in/factcheck",
-    "explanation": "Reserve Bank of India has confirmed that Rs 500 currency notes continue to be legal tender. RBI has issued no notification withdrawing them."
+    "explanation": "Reserve Bank of India has confirmed that Rs 500 currency notes continue to be legal tender. RBI has issued no notification withdrawing them.",
+    "copyright_notice": "Public domain government communication reproduced under fair dealing."
   },
   {
     "claim_id": "boom_003",
@@ -25,9 +33,13 @@
     "verdict": "Misleading",
     "claimant": "Social Media Posts",
     "fact_checker": "BOOM Live",
+    "organization_type": "ifcn_signatory",
+    "verification_source": "Out Going Media Pvt Ltd / International Fact-Checking Network (IFCN)",
+    "accreditation_details": "Verified signatory of the International Fact-Checking Network (IFCN) code of principles since 2017.",
     "review_date": "2026-03-01",
     "source_url": "https://www.boomlive.in/fact-check",
-    "explanation": "Concessions were suspended during COVID-19 pandemic for general categories and remain limited to specific categories (divyangjan, cancer patients); no new permanent cancellation order was issued."
+    "explanation": "Concessions were suspended during COVID-19 pandemic for general categories and remain limited to specific categories (divyangjan, cancer patients); no new permanent cancellation order was issued.",
+    "copyright_notice": "Summary metadata attributed under fair dealing for review/news reporting."
   },
   {
     "claim_id": "alt_004",
@@ -35,9 +47,13 @@
     "verdict": "False / Out of Context",
     "claimant": "X (formerly Twitter) viral handles",
     "fact_checker": "Alt News",
+    "organization_type": "ifcn_signatory",
+    "verification_source": "Pravda Media Foundation / International Fact-Checking Network (IFCN)",
+    "accreditation_details": "Verified signatory of the International Fact-Checking Network (IFCN) code of principles since 2020.",
     "review_date": "2026-03-12",
     "source_url": "https://www.altnews.in",
-    "explanation": "The video footage is from the 2011 Fukushima earthquake in Japan and is falsely circulated claiming to be Delhi NCR tremors."
+    "explanation": "The video footage is from the 2011 Fukushima earthquake in Japan and is falsely circulated claiming to be Delhi NCR tremors.",
+    "copyright_notice": "Summary metadata attributed under fair dealing for review/news reporting."
   },
   {
     "claim_id": "pib_005",
@@ -45,9 +61,13 @@
     "verdict": "Fake",
     "claimant": "Viral Audio Clip and WhatsApp Forwards",
     "fact_checker": "PIB Fact Check (India)",
+    "organization_type": "government_press_bureau",
+    "verification_source": "Press Information Bureau, Ministry of Information & Broadcasting, Government of India",
+    "accreditation_details": "Official Government of India verification unit. Not an IFCN signatory.",
     "review_date": "2026-04-05",
     "source_url": "https://pib.gov.in/factcheck",
-    "explanation": "112 is India's toll-free unified emergency response support system (ERSS). It is completely free of charge across all telecom providers."
+    "explanation": "112 is India's toll-free unified emergency response support system (ERSS). It is completely free of charge across all telecom providers.",
+    "copyright_notice": "Public domain government communication reproduced under fair dealing."
   },
   {
     "claim_id": "th_006",
@@ -55,9 +75,13 @@
     "verdict": "Fake",
     "claimant": "Online Blog Post & Viral Link",
     "fact_checker": "The Hindu / ECI Verification",
+    "organization_type": "statutory_authority_reporting",
+    "verification_source": "The Hindu reporting official Election Commission of India (ECI) clarification",
+    "accreditation_details": "National newspaper reporting constitutional authority determination. Not an IFCN signatory.",
     "review_date": "2026-02-28",
     "source_url": "https://www.thehindu.com",
-    "explanation": "The Election Commission of India has not permitted mobile phone or internet voting for general voters. Physical EVM polling remains the sole statutory voting method."
+    "explanation": "The Election Commission of India has not permitted mobile phone or internet voting for general voters. Physical EVM polling remains the sole statutory voting method.",
+    "copyright_notice": "Summary metadata attributed under fair dealing for review/news reporting."
   },
   {
     "claim_id": "boom_007",
@@ -65,9 +89,13 @@
     "verdict": "False / Recurring Hoax",
     "claimant": "WhatsApp Chain Letter",
     "fact_checker": "BOOM Live",
+    "organization_type": "ifcn_signatory",
+    "verification_source": "Out Going Media Pvt Ltd / International Fact-Checking Network (IFCN)",
+    "accreditation_details": "Verified signatory of the International Fact-Checking Network (IFCN) code of principles since 2017.",
     "review_date": "2026-01-10",
     "source_url": "https://www.boomlive.in",
-    "explanation": "UNESCO has repeatedly clarified that it does not evaluate or declare rankings for national anthems of any country. This hoax has circulated online since 2008."
+    "explanation": "UNESCO has repeatedly clarified that it does not evaluate or declare rankings for national anthems of any country. This hoax has circulated online since 2008.",
+    "copyright_notice": "Summary metadata attributed under fair dealing for review/news reporting."
   },
   {
     "claim_id": "pib_008",
@@ -75,8 +103,12 @@
     "verdict": "Fake",
     "claimant": "Viral Voice Note on Social Media",
     "fact_checker": "PIB Fact Check (India)",
+    "organization_type": "government_press_bureau",
+    "verification_source": "Press Information Bureau, Ministry of Information & Broadcasting, Government of India",
+    "accreditation_details": "Official Government of India verification unit. Not an IFCN signatory.",
     "review_date": "2026-03-25",
     "source_url": "https://pib.gov.in/factcheck",
-    "explanation": "No such advisory has been issued by FSSAI or the Ministry of Health. FSSAI conducts regular nationwide dairy surveillance."
+    "explanation": "No such advisory has been issued by FSSAI or the Ministry of Health. FSSAI conducts regular nationwide dairy surveillance.",
+    "copyright_notice": "Public domain government communication reproduced under fair dealing."
   }
 ]

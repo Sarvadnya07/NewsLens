@@ -65,6 +65,9 @@ export interface Article {
   query?: string;
   discovery_profile?: string;
   image_url?: string | null;
+  relevance_score?: number;
+  matching_snippet?: string | null;
+  matching_fields?: string[] | null;
 }
 
 export interface IngestionQuotaTelemetry {
@@ -84,6 +87,39 @@ export interface IngestionRefreshParams {
   max_pages?: number;
 }
 
+/** One provider's contribution to a refresh, including failures. */
+export interface IngestionProviderOutcome {
+  provider_name: string;
+  provider_id: string;
+  source_type: string;
+  status: string;
+  error_category: string;
+  error_message?: string | null;
+  http_status?: number | null;
+  items_count: number;
+  inserted: number;
+  updated: number;
+  duplicates: number;
+  invalid: number;
+  requests_issued: number;
+  retries: number;
+  pages_completed: number;
+  failed_pages: number;
+  partial: boolean;
+  cooldown_remaining_seconds: number;
+}
+
+/** Run-level state returned by the backend; never inferred in the UI. */
+export type IngestionRunStatus =
+  | 'queued'
+  | 'running'
+  | 'success'
+  | 'success_empty'
+  | 'partial_success'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted';
+
 export interface IngestionRefreshResponse {
   success: boolean;
   total_fetched: number;
@@ -94,6 +130,77 @@ export interface IngestionRefreshResponse {
   summary: Record<string, string>;
   discovery_profile?: string | null;
   quota_telemetry?: IngestionQuotaTelemetry | null;
+  status?: IngestionRunStatus | null;
+  execution_id?: string | null;
+  message?: string | null;
+  updated_stored: number;
+  duplicates_seen: number;
+  providers: IngestionProviderOutcome[];
+}
+
+/** Live provider health derived from stored telemetry (no credentials). */
+export interface IngestionProviderHealth {
+  provider_id: string;
+  provider_name: string;
+  source_type: string;
+  enabled: boolean;
+  credential_configured: boolean | null;
+  status: string;
+  error_category: string;
+  error_message?: string | null;
+  last_attempt_at?: string | null;
+  last_success_at?: string | null;
+  last_http_status?: number | null;
+  last_latency_ms?: number | null;
+  last_items_fetched: number;
+  last_inserted: number;
+  cooldown_remaining_seconds: number;
+  circuit_state: string;
+}
+
+export interface IngestionExecutionSummary {
+  execution_id: string;
+  scope: string;
+  trigger: string;
+  status: IngestionRunStatus | string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  duration_ms: number;
+  providers_attempted: number;
+  providers_failed: number;
+  articles_received: number;
+  articles_inserted: number;
+  articles_updated: number;
+  articles_duplicate: number;
+  articles_invalid: number;
+  message?: string | null;
+}
+
+/** Application safety budget vs. observed usage (not a provider quota). */
+export interface IngestionProviderQuota {
+  provider_id: string;
+  application_daily_budget?: number | null;
+  application_rolling_15m_budget?: number | null;
+  usage_daily_requests: number;
+  usage_rolling_15m: number;
+  budget_exhausted: boolean;
+  last_request_at?: string | null;
+  last_outcome?: string | null;
+  provider_reported_quota_remaining?: number | null;
+  provider_reported_quota_limit?: number | null;
+  note?: string | null;
+}
+
+export interface IngestionStatusResponse {
+  is_syncing: boolean;
+  last_sync_timestamp?: string | null;
+  total_articles: number;
+  source_statuses: Array<Record<string, unknown>>;
+  quota?: IngestionQuotaTelemetry | null;
+  supported_profiles: string[];
+  providers: IngestionProviderHealth[];
+  recent_executions: IngestionExecutionSummary[];
+  quotas: IngestionProviderQuota[];
 }
 
 export interface SourceStatusItem {
@@ -169,18 +276,31 @@ export interface FactCheckItem {
   source_url: string;
   explanation: string;
   similarity_score?: number;
+  match_type?: string | null;
+  match_advisory?: string | null;
 }
 
 export interface EvidenceSearchResponse {
   query: string;
   matches: FactCheckItem[];
   total_matches: number;
+  status?: string | null;
+  advisory?: string | null;
+}
+
+export interface SearchHealthResponse {
+  articles_fts_healthy: boolean;
+  articles_indexed_count: number;
+  fact_checks_fts_healthy: boolean;
+  fact_checks_indexed_count: number;
+  all_healthy: boolean;
+  checked_at: string;
 }
 
 export interface GraphNode {
   id: string;
   label: string;
-  type: 'article' | 'publisher';
+  type: 'article' | 'publisher' | 'wire_agency';
   cluster_id?: string;
   data: Record<string, any>;
 }
@@ -199,6 +319,38 @@ export interface CoverageGraphResponse {
   cluster_count: number;
   article_count: number;
   publisher_count: number;
+}
+
+export interface InvestigationDossier {
+  schema_version: string;
+  dossier: Record<string, any>;
+  investigation: Record<string, any>;
+  provenance: Record<string, any>;
+  fact_checks: any[];
+  fact_check_state: string;
+  ml_screening: Record<string, any>;
+  limitations: string[];
+  data_quality: Record<string, any>;
+}
+
+export interface CoverageInvestigationResponse {
+  investigation_id: string;
+  primary_article: Article;
+  related_coverage: {
+    article: Article;
+    similarity: number;
+    relationship: string;
+  }[];
+  distinct_publishers: string[];
+  distinct_publishers_count: number;
+  total_coverage_count: number;
+  wire_attribution?: string | null;
+  provenance: Record<string, any>;
+  fact_checks: any[];
+  fact_check_state: string;
+  ml_screening: MLScreeningResult;
+  graph: CoverageGraphResponse;
+  dossier_export: InvestigationDossier;
 }
 
 export interface PipelineStage {
@@ -265,9 +417,17 @@ export interface ProviderStatusItem {
   last_attempt_status?: string | null;
   last_http_status?: number | null;
   last_latency_ms?: number | null;
+  /** Most recent successful contact; never implies the latest attempt succeeded. */
+  last_success_at?: string | null;
   items_count: number;
   new_items_inserted: number;
   error_message?: string | null;
+  error_category?: string;
+  consecutive_failures?: number;
+  last_failure_at?: string | null;
+  recent_history?: Array<Record<string, unknown>>;
+  cooldown_remaining_seconds?: number;
+  circuit_state?: string;
   quota?: ProviderQuotaTelemetry | null;
   supported_profiles: string[];
   documentation_url?: string | null;
@@ -325,6 +485,32 @@ export interface ConnectionTestResult {
   latency_ms?: number | null;
   error?: string | null;
   request_id?: string | null;
+  diagnostic_stages?: Array<Record<string, unknown>> | null;
+  failure_category?: string | null;
+}
+
+export interface DiagnosticStageItem {
+  stage_number: number;
+  stage_name: string;
+  status: 'passed' | 'failed' | 'skipped';
+  latency_ms: number;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+export interface ProviderDiagnosticReportResponse {
+  provider_id: string;
+  provider_name: string;
+  timestamp: string;
+  overall_status: string;
+  failure_category: string;
+  stages: DiagnosticStageItem[];
+  passed_stages: number;
+  total_stages: number;
+  cooldown_remaining_seconds: number;
+  latency_ms: number;
+  sanitized_message: string;
+  can_ingest: boolean;
 }
 
 export interface IntegrationRefreshResult {

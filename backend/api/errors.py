@@ -306,7 +306,7 @@ async def validation_exception_handler(
     return problem_response(
         request,
         code="VALIDATION_ERROR",
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
         detail="One or more request fields are invalid.",
         errors=errors,
     )

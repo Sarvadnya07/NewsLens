@@ -7,7 +7,9 @@ Classifies relationships as 'exact_duplicate', 'likely_duplicate', or 'similar_c
 Preserves all original publisher attributions and source URLs.
 """
 
-from typing import Any, Dict, List
+import hashlib
+from collections import deque
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -22,8 +24,19 @@ from src.preprocessing.cleaner import clean_text
 QUERY_MIN_SIMILARITY = 0.15
 
 
+def _canonical_article_key(article: NormalizedArticle) -> Tuple[str, str, str, str, str]:
+    """Deterministic sort key independent of input list ordering."""
+    return (
+        str(article.published_at or "9999-12-31T23:59:59Z"),
+        str(article.url or "").strip().lower(),
+        str(article.title or "").strip().lower(),
+        str(article.publisher or "").strip().lower(),
+        str(article.id or ""),
+    )
+
+
 class NewsDeduplicator:
-    """Clustering and relationship discovery engine for news articles."""
+    """Deterministic graph-based clustering and relationship discovery engine for news articles."""
 
     def __init__(self, exact_threshold: float = 0.90, similar_threshold: float = 0.55):
         self.exact_threshold = exact_threshold
@@ -41,82 +54,132 @@ class NewsDeduplicator:
     def find_related_and_duplicates(
         self, articles: List[NormalizedArticle]
     ) -> List[Dict[str, Any]]:
-        """
-        Groups articles into coverage clusters based on headline similarity.
-        Returns a list of cluster dicts:
-        {
-            "primary_article": NormalizedArticle,
-            "related_articles": List[{"article": NormalizedArticle, "similarity": float, "relationship": str}],
-            "publishers": List[str],
-            "total_coverage_count": int
-        }
+        """Groups articles into deterministic connected-component clusters based on headline similarity.
+
+        Clustering is invariant to input article ordering. Preserves all original
+        publisher attributions, URLs, timestamps, and pairwise similarity scores,
+        and never equates lexical similarity with independent editorial confirmation.
         """
         if not articles:
             return []
 
-        if len(articles) == 1:
+        ordered_articles = sorted(articles, key=_canonical_article_key)
+
+        if len(ordered_articles) == 1:
+            only = ordered_articles[0]
+            cid = hashlib.sha256(_canonical_article_key(only)[1].encode("utf-8")).hexdigest()[:12]
             return [
                 {
-                    "primary_article": articles[0],
+                    "cluster_id": f"clu_{cid}",
+                    "primary_article": only,
                     "related_articles": [],
-                    "publishers": [articles[0].publisher],
+                    "publishers": [only.publisher],
                     "total_coverage_count": 1,
+                    "cluster_explanation": "Single-article cluster with no lexical headline matches above threshold.",
                 }
             ]
 
-        cleaned_titles = [clean_text(a.title) for a in articles]
+        cleaned_titles = [clean_text(a.title) for a in ordered_articles]
 
         try:
             vectorizer = TfidfVectorizer(ngram_range=(1, 2), min_df=1)
             tfidf_matrix = vectorizer.fit_transform(cleaned_titles)
             sim_matrix = cosine_similarity(tfidf_matrix)
         except Exception:
-            sim_matrix = np.eye(len(articles))
+            sim_matrix = np.eye(len(ordered_articles))
 
-        visited = set()
+        n = len(ordered_articles)
+        adjacency: List[List[int]] = [[] for _ in range(n)]
+        for i in range(n):
+            for j in range(i + 1, n):
+                if float(sim_matrix[i, j]) >= self.similar_threshold:
+                    adjacency[i].append(j)
+                    adjacency[j].append(i)
+
+        visited = [False] * n
         clusters: List[Dict[str, Any]] = []
 
-        for i in range(len(articles)):
-            if i in visited:
+        for start in range(n):
+            if visited[start]:
                 continue
+            component: List[int] = []
+            queue: deque[int] = deque([start])
+            visited[start] = True
+            while queue:
+                node = queue.popleft()
+                component.append(node)
+                for neighbor in adjacency[node]:
+                    if not visited[neighbor]:
+                        visited[neighbor] = True
+                        queue.append(neighbor)
 
-            visited.add(i)
-            primary = articles[i]
-            related = []
+            # Select deterministic graph medoid: highest total similarity to component,
+            # breaking ties by earliest/canonical article key.
+            rep_idx = min(
+                component,
+                key=lambda idx: (
+                    -round(sum(float(sim_matrix[idx, other]) for other in component), 6),
+                    _canonical_article_key(ordered_articles[idx]),
+                ),
+            )
+            primary = ordered_articles[rep_idx]
+
+            related: List[Dict[str, Any]] = []
             publishers = {primary.publisher}
+            member_keys = [_canonical_article_key(ordered_articles[idx])[1] for idx in component]
 
-            for j in range(len(articles)):
-                if i != j and j not in visited:
-                    sim = float(sim_matrix[i, j])
-                    if sim >= self.similar_threshold:
-                        visited.add(j)
-                        rel_type = self.classify_relationship(sim)
-                        related.append(
-                            {
-                                "article": articles[j],
-                                "similarity": round(sim, 3),
-                                "relationship": rel_type,
-                            }
-                        )
-                        publishers.add(articles[j].publisher)
+            for idx in component:
+                if idx == rep_idx:
+                    continue
+                art = ordered_articles[idx]
+                sim = float(sim_matrix[rep_idx, idx])
+                rel_type = (
+                    self.classify_relationship(sim)
+                    if sim >= self.similar_threshold
+                    else "transitive_related_coverage"
+                )
+                related.append(
+                    {
+                        "article": art,
+                        "similarity": round(sim, 3),
+                        "relationship": rel_type,
+                    }
+                )
+                publishers.add(art.publisher)
 
-            # Sort related articles by similarity score
             related.sort(
                 key=lambda x: (
-                    float(x["similarity"]) if isinstance(x["similarity"], (int, float)) else 0.0
-                ),
-                reverse=True,
+                    -(float(x["similarity"]) if isinstance(x["similarity"], (int, float)) else 0.0),
+                    _canonical_article_key(x["article"]),
+                )
+            )
+
+            cid_seed = "|".join(sorted(member_keys))
+            cluster_id = f"clu_{hashlib.sha256(cid_seed.encode('utf-8')).hexdigest()[:12]}"
+            explanation = (
+                f"Graph connected component of {len(component)} article(s) linked by TF-IDF (1,2)-gram "
+                f"headline cosine similarity >= {self.similar_threshold:.2f}. "
+                "Lexical similarity indicates shared headline phrasing, not independent factual confirmation."
             )
 
             clusters.append(
                 {
+                    "cluster_id": cluster_id,
                     "primary_article": primary,
                     "related_articles": related,
-                    "publishers": list(publishers),
+                    "publishers": sorted(publishers),
                     "total_coverage_count": 1 + len(related),
+                    "cluster_explanation": explanation,
                 }
             )
 
+        clusters.sort(
+            key=lambda c: (
+                -int(c["total_coverage_count"]),
+                tuple(-ord(ch) for ch in str(c["primary_article"].published_at or "")),
+                _canonical_article_key(c["primary_article"])[1:],
+            )
+        )
         return clusters
 
     def find_related_to_query(

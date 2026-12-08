@@ -222,8 +222,32 @@ def test_provider(
             latency_ms=payload.get("latency_ms"),
             error=None if connected else (message or None),
             request_id=getattr(request.state, "request_id", None),
+            diagnostic_stages=payload.get("diagnostic_stages"),
+            failure_category=payload.get("failure_category"),
         )
     )
+
+
+@router.post("/{provider_id}/diagnose", response_model=APIResponse[dict])
+def diagnose_provider(
+    provider_id: str,
+    request: Request,
+    manager: IntegrationManager = Depends(get_integration_manager),
+    _authorized: bool = Depends(require_test_admin),
+):
+    """Executes the full 13-stage diagnostic pipeline for the provider.
+
+    Accepts an optional query parameter `full_ingestion_test=true` to execute
+    article extraction, normalization, and persistence verification stages.
+    """
+    _status_or_404(manager, provider_id)
+    full_ingestion = request.query_params.get("full_ingestion_test", "").lower() in (
+        "true",
+        "1",
+        "yes",
+    )
+    report = manager.diagnose_provider(provider_id, full_ingestion_test=full_ingestion)
+    return APIResponse(data=report)
 
 
 @router.post("/{provider_id}/refresh", response_model=APIResponse[IntegrationRefreshResult])

@@ -43,7 +43,7 @@ def test_gdelt_success():
         ]
     }
 
-    with patch("requests.get", return_value=mock_resp):
+    with patch("src.ingestion.transport.get", return_value=mock_resp):
         res = client.fetch_articles("ISRO")
         assert res.status == STATUS_SUCCESS
         assert res.items_count == 1
@@ -61,7 +61,7 @@ def test_gdelt_empty_result():
     mock_resp.headers = {"content-type": "application/json"}
     mock_resp.json.return_value = {"articles": []}
 
-    with patch("requests.get", return_value=mock_resp):
+    with patch("src.ingestion.transport.get", return_value=mock_resp):
         res = client.fetch_articles("rare_nonexistent_query_string")
         assert res.status == STATUS_NO_RESULTS
         assert res.items_count == 0
@@ -74,7 +74,7 @@ def test_gdelt_429_rate_limit():
     mock_resp.status_code = 429
     mock_resp.text = "Please limit your request rate."
 
-    with patch("requests.get", return_value=mock_resp):
+    with patch("src.ingestion.transport.get", return_value=mock_resp):
         res = client.fetch_articles("test_query")
         assert res.status == STATUS_RATE_LIMITED
         assert res.items_count == 0
@@ -84,7 +84,10 @@ def test_gdelt_429_rate_limit():
 def test_gdelt_timeout():
     client = GdeltClient(min_interval_seconds=0.0, max_retries=1, retry_delay_seconds=0.01)
 
-    with patch("requests.get", side_effect=requests.exceptions.Timeout("Connection timed out")):
+    with patch(
+        "src.ingestion.transport.get",
+        side_effect=requests.exceptions.Timeout("Connection timed out"),
+    ):
         res = client.fetch_articles("test_query")
         assert res.status == STATUS_TIMEOUT
         assert res.items_count == 0
@@ -99,7 +102,7 @@ def test_gdelt_invalid_payload():
     mock_resp.text = "<html><body>500 Internal Error</body></html>"
     mock_resp.json.side_effect = ValueError("No JSON object could be decoded")
 
-    with patch("requests.get", return_value=mock_resp):
+    with patch("src.ingestion.transport.get", return_value=mock_resp):
         res = client.fetch_articles("test_query")
         assert res.status == STATUS_INVALID_RESPONSE
         assert res.items_count == 0

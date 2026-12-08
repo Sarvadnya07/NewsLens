@@ -11,21 +11,20 @@ import hashlib
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import requests
 
-from src.config import sanitize_text, settings
+from src.config import settings
 from src.ingestion.models import (
     STATUS_DISABLED,
-    STATUS_INVALID_RESPONSE,
-    STATUS_NO_RESULTS,
-    STATUS_PROVIDER_UNAVAILABLE,
     STATUS_QUOTA_EXCEEDED,
-    STATUS_RATE_LIMITED,
-    STATUS_SUCCESS,
-    STATUS_TIMEOUT,
     ProviderFetchResult,
+)
+from src.ingestion.provider_http import (
+    classify_probe_exception,
+    classify_probe_http_failure,
+    dispatch_provider_request,
 )
 from src.ingestion.registry import CANONICAL_GUARDIAN_ID, CANONICAL_GUARDIAN_NAME
 from src.models import NormalizedArticle, canonicalize_url
@@ -105,46 +104,32 @@ class GuardianClient:
                     "http_status": 200,
                     "latency_ms": duration_ms,
                 }
-            elif resp.status_code in (401, 403):
-                return {
-                    "success": False,
-                    "status": "authentication_failed",
-                    "message": "Invalid The Guardian API key.",
-                    "http_status": resp.status_code,
-                    "latency_ms": duration_ms,
-                }
-            elif resp.status_code == 429:
-                return {
-                    "success": False,
-                    "status": "rate_limited",
-                    "message": "The Guardian API quota or throttle exceeded (1 req/sec).",
-                    "http_status": 429,
-                    "latency_ms": duration_ms,
-                }
-            else:
-                return {
-                    "success": False,
-                    "status": "provider_unavailable",
-                    "message": f"The Guardian API error (HTTP {resp.status_code}).",
-                    "http_status": resp.status_code,
-                    "latency_ms": duration_ms,
-                }
-        except requests.exceptions.Timeout:
-            return {
-                "success": False,
-                "status": "timeout",
-                "message": "Connection to The Guardian API timed out.",
-                "http_status": None,
-                "latency_ms": (time.perf_counter() - start) * 1000,
-            }
+            return classify_probe_http_failure(
+                resp.status_code,
+                duration_ms,
+                auth_codes=(401, 403),
+                auth_message="Invalid The Guardian API key.",
+                rate_limit_message="The Guardian API quota or throttle exceeded (1 req/sec).",
+                unavailable_prefix="The Guardian API error",
+            )
         except Exception as exc:
-            return {
-                "success": False,
-                "status": "error",
-                "message": sanitize_text(str(exc)),
-                "http_status": None,
-                "latency_ms": (time.perf_counter() - start) * 1000,
-            }
+            return classify_probe_exception(
+                exc,
+                start,
+                timeout_message="Connection to The Guardian API timed out.",
+            )
+
+    def _disabled_result(self, error_message: str) -> ProviderFetchResult:
+        return ProviderFetchResult(
+            source_id=CANONICAL_GUARDIAN_ID,
+            source_name=CANONICAL_GUARDIAN_NAME,
+            source_type="guardian",
+            status=STATUS_DISABLED,
+            articles=[],
+            items_count=0,
+            duration_ms=0.0,
+            error_message=error_message,
+        )
 
     def fetch_profile(
         self,
@@ -156,30 +141,10 @@ class GuardianClient:
         start_time = time.perf_counter()
 
         if not self.is_configured:
-            return ProviderFetchResult(
-                source_id=CANONICAL_GUARDIAN_ID,
-                source_name=CANONICAL_GUARDIAN_NAME,
-                source_type="guardian",
-                status=STATUS_DISABLED,
-                articles=[],
-                items_count=0,
-                duration_ms=0.0,
-                error_message="The Guardian API key is not configured.",
-            )
-
+            return self._disabled_result("The Guardian API key is not configured.")
         if not settings.GUARDIAN_ENABLED:
-            return ProviderFetchResult(
-                source_id=CANONICAL_GUARDIAN_ID,
-                source_name=CANONICAL_GUARDIAN_NAME,
-                source_type="guardian",
-                status=STATUS_DISABLED,
-                articles=[],
-                items_count=0,
-                duration_ms=0.0,
-                error_message="The Guardian provider is disabled in settings.",
-            )
+            return self._disabled_result("The Guardian provider is disabled in settings.")
 
-        # Quota reservation check
         reservation_id: Optional[int] = None
         if self.db:
             allowed, reason, reservation_id = self.db.reserve_provider_budget(
@@ -217,126 +182,23 @@ class GuardianClient:
             params["section"] = "world"
             story_geo = "Global"
 
-        articles: List[NormalizedArticle] = []
-        req_dispatched = False
-
-        try:
-            req_dispatched = True
-            resp = requests.get(
-                GUARDIAN_API_URL,
-                params=params,
-                timeout=self.request_timeout,
-            )
-            duration = (time.perf_counter() - start_time) * 1000
-
-            if resp.status_code == 200:
-                data = resp.json().get("response", {})
-                results = data.get("results", [])
-                for item in results:
-                    norm = self._normalize_article(item, profile, story_geo)
-                    if norm:
-                        articles.append(norm)
-
-                if self.db and reservation_id:
-                    self.db.finalize_provider_request(
-                        reservation_id=reservation_id,
-                        status_code=200,
-                        outcome="success" if articles else "no_results",
-                        credits_consumed=1,
-                        latency_ms=duration,
-                    )
-
-                status = STATUS_SUCCESS if articles else STATUS_NO_RESULTS
-                return ProviderFetchResult(
-                    source_id=CANONICAL_GUARDIAN_ID,
-                    source_name=CANONICAL_GUARDIAN_NAME,
-                    source_type="guardian",
-                    status=status,
-                    articles=articles,
-                    items_count=len(articles),
-                    duration_ms=duration,
-                    http_status=200,
-                )
-            elif resp.status_code == 429:
-                if self.db and reservation_id:
-                    self.db.finalize_provider_request(
-                        reservation_id=reservation_id,
-                        status_code=429,
-                        outcome="rate_limited",
-                        credits_consumed=1,
-                        latency_ms=duration,
-                    )
-                return ProviderFetchResult(
-                    source_id=CANONICAL_GUARDIAN_ID,
-                    source_name=CANONICAL_GUARDIAN_NAME,
-                    source_type="guardian",
-                    status=STATUS_RATE_LIMITED,
-                    articles=[],
-                    items_count=0,
-                    duration_ms=duration,
-                    error_message="The Guardian rate limit reached (1 call/sec or 500 calls/day).",
-                    http_status=429,
-                )
-            else:
-                if self.db and reservation_id:
-                    self.db.finalize_provider_request(
-                        reservation_id=reservation_id,
-                        status_code=resp.status_code,
-                        outcome="provider_error",
-                        credits_consumed=1,
-                        latency_ms=duration,
-                    )
-                return ProviderFetchResult(
-                    source_id=CANONICAL_GUARDIAN_ID,
-                    source_name=CANONICAL_GUARDIAN_NAME,
-                    source_type="guardian",
-                    status=STATUS_PROVIDER_UNAVAILABLE,
-                    articles=[],
-                    items_count=0,
-                    duration_ms=duration,
-                    error_message=f"The Guardian API returned HTTP {resp.status_code}",
-                    http_status=resp.status_code,
-                )
-        except requests.exceptions.Timeout:
-            dur = (time.perf_counter() - start_time) * 1000
-            if self.db and reservation_id:
-                self.db.finalize_provider_request(
-                    reservation_id=reservation_id,
-                    status_code=None,
-                    outcome="timeout",
-                    credits_consumed=1,
-                    latency_ms=dur,
-                )
-            return ProviderFetchResult(
-                source_id=CANONICAL_GUARDIAN_ID,
-                source_name=CANONICAL_GUARDIAN_NAME,
-                source_type="guardian",
-                status=STATUS_TIMEOUT,
-                articles=[],
-                items_count=0,
-                duration_ms=dur,
-                error_message="The Guardian API request timed out.",
-            )
-        except Exception as exc:
-            dur = (time.perf_counter() - start_time) * 1000
-            if self.db and reservation_id:
-                self.db.finalize_provider_request(
-                    reservation_id=reservation_id,
-                    status_code=None,
-                    outcome="error" if req_dispatched else "canceled",
-                    credits_consumed=1 if req_dispatched else 0,
-                    latency_ms=dur,
-                )
-            return ProviderFetchResult(
-                source_id=CANONICAL_GUARDIAN_ID,
-                source_name=CANONICAL_GUARDIAN_NAME,
-                source_type="guardian",
-                status=STATUS_INVALID_RESPONSE,
-                articles=[],
-                items_count=0,
-                duration_ms=dur,
-                error_message=sanitize_text(str(exc)),
-            )
+        return dispatch_provider_request(
+            http_get=requests.get,
+            url=GUARDIAN_API_URL,
+            headers=None,
+            params=params,
+            timeout=self.request_timeout,
+            source_id=CANONICAL_GUARDIAN_ID,
+            source_name=CANONICAL_GUARDIAN_NAME,
+            source_type="guardian",
+            extract_items=lambda data: data.get("response", {}).get("results", []),
+            normalize_item=lambda item: self._normalize_article(item, profile, story_geo),
+            db=self.db,
+            reservation_id=reservation_id,
+            rate_limit_message="The Guardian rate limit reached (1 call/sec or 500 calls/day).",
+            timeout_message="The Guardian API request timed out.",
+            error_prefix="The Guardian API",
+        )
 
     def _normalize_article(
         self, item: Dict[str, Any], profile: str, story_geo: str

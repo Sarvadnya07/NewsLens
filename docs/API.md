@@ -27,19 +27,25 @@ python scripts/check_doc_routes.py          # this document vs the contract
 | `GET` | `/api/v1/health/ready` | Public | Readiness probe (database, model, fact-check index). |
 | `GET` | `/api/v1/dashboard/summary` | Public | Aggregate counts, distributions, and at most 10 recent stories. |
 | `GET` | `/api/v1/articles` | Public | Paginated article ledger with query/source/sort filters. |
+| `GET` | `/api/v1/articles/search/health` | Public | SQLite FTS5 search index health and integrity status. |
 | `POST` | `/api/v1/articles` | Public | Manual article submission (content-addressed, retry-safe). |
 | `GET` | `/api/v1/articles/{article_id}` | Public | Single article record. |
 | `POST` | `/api/v1/analysis` | Public | ML linguistic screening, coverage, and fact-check matching. |
 | `POST` | `/api/v1/evidence/search` | Public | BM25Plus retrieval over curated fact-checks. |
 | `GET` | `/api/v1/coverage/clusters` | Public | Multi-publisher story clustering. |
 | `GET` | `/api/v1/coverage/graph` | Public | Cytoscape-compatible node/edge topology. |
+| `GET` | `/api/v1/coverage/investigation` | Public | Full article investigation with provenance and graph. |
+| `GET` | `/api/v1/coverage/dossier` | Public | Standalone OSINT investigation dossier export. |
 | `GET` | `/api/v1/ingestion/status` | Public | Ingestion status and provider telemetry. |
-| `POST` | `/api/v1/ingestion/refresh` | Administrative in production; optional in development¹ | Triggers live ingestion. |
+| `GET` | `/api/v1/ingestion/runs` | Public | Recent ingestion run execution history and statistics. |
+| `GET` | `/api/v1/ingestion/runs/{execution_id}` | Public | Detailed telemetry for a specific ingestion execution. |
+| `POST` | `/api/v1/ingestion/refresh` | Administrative¹ | Triggers live ingestion. |
 | `GET` | `/api/v1/integrations` | Public | Provider registry with truthful maturity states. |
 | `GET` | `/api/v1/integrations/status` | Public | Provider status list. |
 | `GET` | `/api/v1/integrations/{provider_id}` | Public | One provider's status and quota telemetry. |
 | `GET` | `/api/v1/integrations/{provider_id}/quota` | Public | Request-budget telemetry. |
 | `POST` | `/api/v1/integrations/{provider_id}/test` | Administrative | Bounded connectivity test (no ingestion). |
+| `POST` | `/api/v1/integrations/{provider_id}/diagnose` | Administrative | 13-stage diagnostic verification pipeline. |
 | `POST` | `/api/v1/integrations/{provider_id}/refresh` | Administrative | On-demand provider ingestion. |
 | `GET` | `/api/v1/methodology` | Public | Model, dataset, and evaluation documentation. |
 
@@ -274,7 +280,14 @@ provider answers with the same shape:
 legacy consumers. `http_status`/`latency_ms` are null when no call was made —
 they are never invented. Unknown providers return `404 PROVIDER_NOT_FOUND`.
 
-### 9.3 Refresh — `POST /integrations/{provider_id}/refresh`
+### 9.3 Diagnostics — `POST /integrations/{provider_id}/diagnose`
+
+Executes the comprehensive 13-stage diagnostic pipeline (configuration, credentials, DNS,
+TCP/TLS connection, reachability, HTTP response, HTTP status, payload validity, schema recognition,
+and optionally extraction, normalization, and persistence when `?full_ingestion_test=true`).
+Results include standardized failure categories and granular stage timings.
+
+### 9.4 Refresh — `POST /integrations/{provider_id}/refresh`
 
 Performs real ingestion. `status` uses the ingestion vocabulary (`success`,
 `no_results`, `disabled`, `rate_limited`, `provider_unavailable`, `timeout`,
@@ -286,7 +299,7 @@ A refresh already running for the same provider or scope is rejected with
 fan-outs. The refresh runs inside the request, so a slow upstream still occupies that
 request until it returns or its per-call timeout expires.
 
-### 9.4 Quota — `GET /integrations/{provider_id}/quota`
+### 9.5 Quota — `GET /integrations/{provider_id}/quota`
 
 These are **NewsLens request budgets**, not provider-reported subscription
 quotas (`source: "newslens_request_budget"`):

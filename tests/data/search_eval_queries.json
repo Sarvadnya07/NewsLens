@@ -1,0 +1,96 @@
+{
+  "metadata": {
+    "evaluation_set_version": "1.0",
+    "created_at": "2026-11-15T03:30:00Z",
+    "annotator": "NewsLens Information Retrieval & QA Evaluation Lead",
+    "description": "Ground truth evaluation set for comparing SQL LIKE wildcard vs SQLite FTS5 BM25 retrieval quality on NewsLens Indian news corpus and fact-checks."
+  },
+  "article_queries": [
+    {
+      "query_id": "art_q01",
+      "query": "CBSE Class X board scheme",
+      "rationale": "Queries regarding CBSE exam structure and Class 10 safety net paper policies.",
+      "judgements": [
+        { "doc_id": "rss_b5f4149ff5bb5d6e", "grade": 3, "rationale": "Exact article detailing CBSE Class X board compulsory papers and skill safety net scheme." }
+      ]
+    },
+    {
+      "query_id": "art_q02",
+      "query": "Supreme Court bail Anant Singh",
+      "rationale": "Legal proceedings regarding Supreme Court canceling bail for former JD(U) leader Anant Singh.",
+      "judgements": [
+        { "doc_id": "rss_4e9de65209a3f812", "grade": 3, "rationale": "Reports SC bail cancellation and surrender date of Anant Singh." },
+        { "doc_id": "rss_46639bf2b851a8cb", "grade": 3, "rationale": "Corroborating report on SC order cancelling bail in Dularchand Yadav murder case." }
+      ]
+    },
+    {
+      "query_id": "art_q03",
+      "query": "Uttarakhand helicopter crash Badrinath",
+      "rationale": "Aviation emergency involving chopper crash near Joshimath after returning from Badrinath.",
+      "judgements": [
+        { "doc_id": "rss_fab3ddd4b5c5149c", "grade": 3, "rationale": "Direct breaking report on Uttarakhand chopper crash with 6 on board." }
+      ]
+    },
+    {
+      "query_id": "art_q04",
+      "query": "Gyanesh Kumar CEC impeachment INDIA bloc",
+      "rationale": "Opposition political action regarding Chief Election Commissioner Gyanesh Kumar.",
+      "judgements": [
+        { "doc_id": "rss_da3b9e55a3cd649d", "grade": 3, "rationale": "Coverage of INDIA bloc postponing public impeachment of CEC Gyanesh Kumar." }
+      ]
+    },
+    {
+      "query_id": "art_q05",
+      "query": "Modi Gujarat rally speech",
+      "rationale": "Political campaign speeches and declarations by Prime Minister Narendra Modi in Gujarat.",
+      "judgements": [
+        { "doc_id": "rss_27deb3d214b54296", "grade": 3, "rationale": "PM Modi speech declarations and top quotes in Gujarat." },
+        { "doc_id": "rss_aa302d7f04490773", "grade": 2, "rationale": "Related coverage of slogans and reactions at PM Gujarat event." }
+      ]
+    }
+  ],
+  "fact_check_queries": [
+    {
+      "query_id": "fc_q01",
+      "query": "Government giving free laptops tablets college students PM scheme",
+      "target_claim_id": "pib_001",
+      "expected_match_type": "strong_lexical",
+      "rationale": "Viral social media hoax regarding fake Prime Minister Digital Education Scheme 2026."
+    },
+    {
+      "query_id": "fc_q02",
+      "query": "RBI has withdrawn Rs 500 currency notes from circulation starting next month.",
+      "target_claim_id": "pib_002",
+      "expected_match_type": "exact",
+      "rationale": "Exact phrase hoax regarding RBI 500 rupee note demonetisation."
+    },
+    {
+      "query_id": "fc_q03",
+      "query": "Indian Railways senior citizen train fare concession cancelled permanently",
+      "target_claim_id": "boom_003",
+      "expected_match_type": "strong_lexical",
+      "rationale": "Misleading viral forward regarding permanent cancellation of senior citizen concessions."
+    },
+    {
+      "query_id": "fc_q04",
+      "query": "Delhi NCR earthquake viral video Japan footage",
+      "target_claim_id": "alt_004",
+      "expected_match_type": "strong_lexical",
+      "rationale": "Mislabeled 2011 Japan earthquake video shared as recent Delhi tremors."
+    },
+    {
+      "query_id": "fc_q05",
+      "query": "Calling 112 emergency number charges Rs 500 paid call center",
+      "target_claim_id": "pib_005",
+      "expected_match_type": "strong_lexical",
+      "rationale": "Viral audio claim falsely stating toll-free emergency 112 number incurs charges."
+    },
+    {
+      "query_id": "fc_q06",
+      "query": "quantum computing superconductivity in cryogenic chambers",
+      "target_claim_id": null,
+      "expected_match_type": "none",
+      "rationale": "Unrelated physics query; ground truth requires zero matches and NO_MATCH status."
+    }
+  ]
+}

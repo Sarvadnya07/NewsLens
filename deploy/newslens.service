@@ -1,0 +1,48 @@
+# ==============================================================================
+# NewsLens India — Systemd Service Unit
+# File location: /etc/systemd/system/newslens.service
+# ==============================================================================
+
+[Unit]
+Description=NewsLens India Intelligence API & Ingestion Service
+After=network.target network-online.target
+Wants=network-online.target
+Documentation=https://github.com/Sarvadnya07/NewsLens
+
+[Service]
+Type=exec
+User=newslens
+Group=newslens
+
+# Working directory and Python virtualenv execution
+WorkingDirectory=/var/lib/newslens
+EnvironmentFile=/etc/newslens/newslens.env
+ExecStart=/var/lib/newslens/venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 15
+
+# Graceful termination
+TimeoutStopSec=20s
+KillSignal=SIGTERM
+Restart=on-failure
+RestartSec=5s
+
+# Security and Sandboxing Hardening
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/newslens/data /var/log/newslens
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+
+# Standard logging to journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=newslens
+
+[Install]
+WantedBy=multi-user.target

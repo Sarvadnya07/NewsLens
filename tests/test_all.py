@@ -117,7 +117,7 @@ def test_gdelt_normalization_mocked():
         ]
     }
 
-    with patch("requests.get", return_value=mock_resp):
+    with patch("src.ingestion.transport.get", return_value=mock_resp):
         articles = client.search_articles("ISRO")
         assert len(articles) == 1
         art = articles[0]
@@ -136,12 +136,12 @@ def test_gdelt_rate_limit_and_error_handling():
     mock_429.status_code = 429
     mock_429.text = "Please limit requests"
 
-    with patch("requests.get", return_value=mock_429):
+    with patch("src.ingestion.transport.get", return_value=mock_429):
         articles = client.search_articles("test")
         assert articles == []
 
     # Network exception
-    with patch("requests.get", side_effect=Exception("Connection refused")):
+    with patch("src.ingestion.transport.get", side_effect=Exception("Connection refused")):
         articles = client.search_articles("test")
         assert articles == []
 
@@ -165,7 +165,7 @@ def test_gdelt_transient_retry_success():
 
     # First attempt raises Timeout, second attempt succeeds
     side_effects = [requests.exceptions.Timeout("Read timed out"), mock_resp]
-    with patch("requests.get", side_effect=side_effects) as mock_get:
+    with patch("src.ingestion.transport.get", side_effect=side_effects) as mock_get:
         articles = client.search_articles("retry_test")
         assert len(articles) == 1
         assert articles[0].title == "Retry Succeeded Article"

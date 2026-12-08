@@ -15,6 +15,8 @@ class FactCheckItem(BaseModel):
     source_url: str
     explanation: str
     similarity_score: Optional[float] = 0.0
+    match_type: Optional[str] = "related"
+    match_advisory: Optional[str] = None
 
 
 class EvidenceSearchRequest(BaseModel):
@@ -26,3 +28,5 @@ class EvidenceSearchResponse(BaseModel):
     query: str
     matches: List[FactCheckItem]
     total_matches: int
+    status: Optional[str] = "EXACT_MATCH"
+    advisory: Optional[str] = None

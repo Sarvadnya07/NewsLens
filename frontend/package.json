@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "lint": "oxlint",
     "preview": "vite preview",
     "api:contract:generate": "python ../scripts/export_openapi.py && python ../scripts/check_frontend_contract.py",

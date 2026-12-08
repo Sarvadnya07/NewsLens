@@ -1,0 +1,47 @@
+services:
+  - type: web
+    name: newslens-api
+    runtime: python
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: python scripts/prepare_demo_db.py && uvicorn backend.main:app --host 0.0.0.0 --port $PORT --timeout-graceful-shutdown 15
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: NEWSLENS_DB_PATH
+        value: /tmp/newslens.db
+      - key: NEWSLENS_FACT_CHECKS_PATH
+        value: data/fact_checks.json
+      - key: ADMIN_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: REQUIRE_ADMIN_AUTH_FOR_INGESTION
+        value: "true"
+      - key: REQUIRE_ADMIN_AUTH_IN_DEV
+        value: "true"
+      - key: ALLOW_UNAUTHENTICATED_ADMIN_IN_DEV
+        value: "false"
+      - key: NEWSDATA_ENABLED
+        value: "false"
+      - key: GDELT_ENABLED
+        value: "false"
+      - key: PIB_ENABLED
+        value: "false"
+      - key: ABP_RSS_ENABLED
+        value: "false"
+      - key: AMAR_UJALA_RSS_ENABLED
+        value: "false"
+      - key: GOOGLE_FACTCHECK_ENABLED
+        value: "false"
+      - key: GUARDIAN_ENABLED
+        value: "false"
+      - key: CURRENTS_ENABLED
+        value: "false"

@@ -107,13 +107,24 @@ class ProviderStatusItem(BaseModel):
     last_attempt_status: Optional[str] = None
     last_http_status: Optional[int] = None
     last_latency_ms: Optional[float] = None
+    #: Most recent SUCCESSFUL contact. Kept separate from ``last_attempt_at`` so
+    #: a stale success cannot mask a failing latest attempt.
+    last_success_at: Optional[str] = None
     items_count: int = 0
     new_items_inserted: int = 0
     error_message: Optional[str] = None
+    #: Stable category of the latest outcome (rate_limited, authentication_failed...).
+    error_category: str = "none"
+    consecutive_failures: int = Field(0, description="Consecutive failed attempts recorded")
+    last_failure_at: Optional[str] = Field(None, description="Timestamp of the most recent failure")
+    #: Seconds of provider cooldown still in force, 0 when none.
+    cooldown_remaining_seconds: float = 0.0
+    circuit_state: str = "closed"
     quota: Optional[ProviderQuotaTelemetry] = None
     supported_profiles: List[str] = Field(default_factory=list)
     documentation_url: Optional[str] = None
     terms_url: Optional[str] = None
+    recent_history: List[dict] = Field(default_factory=list, description="Recent ingestion runs")
 
 
 class IntegrationsOverview(BaseModel):
@@ -146,6 +157,10 @@ class ConnectionTestResult(BaseModel):
     latency_ms: Optional[float] = Field(None, description="Measured round trip, when available")
     error: Optional[str] = Field(None, description="Failure summary; null when connected")
     request_id: Optional[str] = Field(None, description="Correlation id for this request")
+    diagnostic_stages: Optional[List[dict]] = Field(
+        None, description="Granular 13-stage diagnostic details"
+    )
+    failure_category: Optional[str] = Field(None, description="Standardized failure category")
 
 
 class IntegrationRefreshRequest(BaseModel):

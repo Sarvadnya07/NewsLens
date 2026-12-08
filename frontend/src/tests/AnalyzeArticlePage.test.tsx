@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -13,6 +13,13 @@ const createTestQueryClient = () =>
   });
 
 describe('AnalyzeArticlePage', () => {
+  beforeEach(() => {
+    vi.spyOn(newsApi, 'getHealth').mockResolvedValue({
+      status: 'healthy',
+      database: 'ok',
+      models: 'loaded',
+    });
+  });
   it('renders input workbench and allows sample claim loading', async () => {
     const queryClient = createTestQueryClient();
     render(

@@ -19,14 +19,13 @@ def search_evidence(
     payload: EvidenceSearchRequest,
     service: NewsLensService = Depends(get_news_service),
 ):
-    """Retrieves archived fact-check claims using BM25Plus ranking algorithm."""
-    raw_results = service.retrieve_fact_checks(query=payload.query, top_k=payload.top_k)
+    """Retrieves archived fact-check claims using unified FTS5 and BM25Plus ranking."""
+    detailed = service.search_evidence_detailed(query=payload.query, top_k=payload.top_k)
 
     items = []
-    for r in raw_results:
-        # Check if record is nested or flat dict
-        rec = r.get("record", r) if isinstance(r.get("record"), dict) else r
-        score = float(r.get("relevance_score", r.get("similarity_score", 0.0)))
+    for r in detailed.get("matches", []):
+        rec = r.to_dict() if hasattr(r, "to_dict") else r
+        score = float(rec.get("similarity_score", rec.get("relevance_score", 0.0)))
         items.append(
             FactCheckItem(
                 claim_id=str(rec.get("claim_id", "")),
@@ -38,6 +37,8 @@ def search_evidence(
                 source_url=str(rec.get("source_url", "")),
                 explanation=str(rec.get("explanation", "")),
                 similarity_score=score,
+                match_type=str(rec.get("match_type", "related")),
+                match_advisory=str(rec.get("match_advisory", "")),
             )
         )
 
@@ -46,5 +47,7 @@ def search_evidence(
             query=payload.query,
             matches=items,
             total_matches=len(items),
+            status=str(detailed.get("status", "NO_MATCH")),
+            advisory=detailed.get("advisory"),
         )
     )

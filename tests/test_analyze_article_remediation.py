@@ -133,7 +133,7 @@ def test_refresh_all_parallel_execution():
         patch.object(service, "refresh_rss_feeds", return_value=dummy_rss) as mock_rss,
         patch.object(service, "refresh_gdelt", return_value=dummy_gdelt) as mock_gdelt,
     ):
-        res = service.refresh_all(gdelt_query="India")
+        res = service.refresh_all(gdelt_query="India", include_newsdata=False)
 
         assert mock_rss.called
         assert mock_gdelt.called
