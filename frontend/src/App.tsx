@@ -42,16 +42,6 @@ const queryClient = new QueryClient({
   },
 });
 
-const WorkspaceLoadingFallback: React.FC = () => (
-  <div
-    className="grid min-h-[60vh] place-items-center px-6 text-sm text-slate-500"
-    role="status"
-    aria-live="polite"
-  >
-    Loading workspace…
-  </div>
-);
-
 export const App: React.FC = () => {
   return (
     <ThemeProvider>
