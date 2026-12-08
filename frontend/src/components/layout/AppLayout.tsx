@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -73,6 +73,8 @@ export const AppLayout: React.FC = () => {
   const queryClient = useQueryClient();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [showRestored, setShowRestored] = useState(false);
+  const wasUnhealthyRef = useRef(false);
 
   // Global Cmd+K / Ctrl+K keyboard shortcut
   useEffect(() => {
@@ -86,13 +88,36 @@ export const AppLayout: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Real backend health state check
+  // Real backend health state check with bounded exponential backoff for Render Free cold starts
   const healthQuery = useQuery({
     queryKey: ['health-ready'],
-    queryFn: () => newsApi.getHealth(),
+    queryFn: ({ signal }) => newsApi.getHealth(signal),
+    retry: (failureCount) => (import.meta.env.MODE === 'test' ? false : failureCount < 3),
+    retryDelay: (attemptIndex) => Math.min(2000 * 2 ** attemptIndex, 15000),
     refetchInterval: 30000,
+    refetchOnWindowFocus: false,
   });
-  const { data: health, isError: isHealthError } = healthQuery;
+  const {
+    data: health,
+    isPending: isHealthPending,
+    isFetching: isHealthFetching,
+    isError: isHealthError,
+    failureCount: healthFailureCount,
+    refetch: refetchHealth,
+  } = healthQuery;
+
+  useEffect(() => {
+    if (isHealthError || (health && !health.ready)) {
+      wasUnhealthyRef.current = true;
+      return;
+    }
+    if (!isHealthError && health?.ready && wasUnhealthyRef.current) {
+      wasUnhealthyRef.current = false;
+      setShowRestored(true);
+      const timer = window.setTimeout(() => setShowRestored(false), 4000);
+      return () => window.clearTimeout(timer);
+    }
+  }, [health, isHealthError]);
 
   const syncMutation = useMutation({
     mutationFn: () => newsApi.triggerRefresh(),
@@ -269,27 +294,73 @@ export const AppLayout: React.FC = () => {
 
           <div className="flex items-center gap-2 sm:gap-3 text-xs font-medium text-slate-600 dark:text-slate-300">
             {/* Real Backend Status Indicator */}
-            {isHealthError || (health && !health.ready) ? (
+            {isHealthFetching && healthFailureCount > 0 ? (
               <div
-                title="Backend service unreachable"
-                className="flex items-center gap-1.5 px-3 py-1 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900 rounded-full text-[11px] font-semibold"
+                title="Backend is waking up from idle sleep; retrying connection"
+                className="flex items-center gap-1.5 px-3 py-1 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 rounded-full text-[11px] font-semibold"
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                <span className="hidden sm:inline">Backend waking up</span>
+              </div>
+            ) : isHealthError ? (
+              <button
+                type="button"
+                onClick={() => void refetchHealth()}
+                title="Backend service unreachable — click to retry connection"
+                className="flex items-center gap-1.5 px-3 py-1 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900 rounded-full text-[11px] font-semibold cursor-pointer hover:bg-red-100 dark:hover:bg-red-950/60 transition-colors"
               >
                 <span className="w-2 h-2 rounded-full bg-red-500"></span>
-                <span className="hidden sm:inline">{isHealthError ? 'Backend Offline' : 'Service Degraded'}</span>
-              </div>
-            ) : health ? (
+                <span className="hidden sm:inline">Backend offline</span>
+              </button>
+            ) : health && health.database !== 'connected' ? (
+              <button
+                type="button"
+                onClick={() => void refetchHealth()}
+                title="API online, but SQLite datastore is unreachable — click to retry"
+                className="flex items-center gap-1.5 px-3 py-1 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900 rounded-full text-[11px] font-semibold cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-red-500"></span>
+                <span className="hidden sm:inline">Database unavailable</span>
+              </button>
+            ) : health && health.ml_model !== 'loaded' ? (
+              <button
+                type="button"
+                onClick={() => void refetchHealth()}
+                title={`API online, ML model status: ${health.ml_model}`}
+                className="flex items-center gap-1.5 px-3 py-1 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 rounded-full text-[11px] font-semibold cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                <span className="hidden sm:inline">
+                  {String(health.ml_model) === 'loading' ? 'ML model loading' : 'ML model unavailable'}
+                </span>
+              </button>
+            ) : health && !health.ready ? (
+              <button
+                type="button"
+                onClick={() => void refetchHealth()}
+                title="Backend is reachable but readiness checks report degraded dependencies"
+                className="flex items-center gap-1.5 px-3 py-1 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 rounded-full text-[11px] font-semibold cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                <span className="hidden sm:inline">Service degraded</span>
+              </button>
+            ) : health && health.ready ? (
               <div
-                title={`Database: ${health.database || 'ready'} • ML Classifier: ${health.ml_model || 'ready'}`}
+                title={`Database: ${health.database} • ML Classifier: ${health.ml_model}`}
                 className="flex items-center gap-1.5 px-3 py-1 bg-teal-50 dark:bg-teal-950/40 border border-teal-200/70 dark:border-teal-800/60 rounded-full text-[11px] text-teal-800 dark:text-teal-300 font-medium shadow-xs"
               >
                 <span className="w-2 h-2 rounded-full bg-teal-500 animate-pulse"></span>
-                <span className="hidden md:inline">API Synchronized</span>
+                <span className="hidden md:inline">
+                  {showRestored ? 'Connection restored' : 'API Synchronized'}
+                </span>
                 <span className="md:hidden">Live</span>
               </div>
             ) : (
               <div className="flex items-center gap-1.5 px-3 py-1 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-full text-[11px]">
                 <span className="w-2 h-2 rounded-full bg-slate-400 animate-pulse"></span>
-                <span className="hidden sm:inline">Connecting...</span>
+                <span className="hidden sm:inline">
+                  {isHealthPending ? 'Connecting to intelligence service...' : 'Connecting...'}
+                </span>
               </div>
             )}
 
