@@ -64,9 +64,9 @@ describe('admin session transport', () => {
     await api.post('/ingestion/refresh');
     await api.get('/dashboard/summary');
 
-    expect(requests[0].headers?.get('X-Admin-Session')).toBe('temporary-session-token');
-    expect(requests[1].headers?.get('X-Admin-Session')).toBe('temporary-session-token');
-    expect(requests[2].headers?.get('X-Admin-Session')).toBeUndefined();
+    expect(getHeader(requests[0], 'X-Admin-Session')).toBe('temporary-session-token');
+    expect(getHeader(requests[1], 'X-Admin-Session')).toBe('temporary-session-token');
+    expect(getHeader(requests[2], 'X-Admin-Session')).toBeUndefined();
     expect(requests.every((request) => getHeader(request, 'X-Admin-Key') === undefined)).toBe(true);
   });
 
@@ -76,10 +76,10 @@ describe('admin session transport', () => {
     await newsApi.revokeAdminSession();
 
     expect(requests[0].method).toBe('delete');
-    expect(requests[0].headers?.get('X-Admin-Session')).toBe('temporary-session-token');
+    expect(getHeader(requests[0], 'X-Admin-Session')).toBe('temporary-session-token');
     clearAdminSessionToken();
 
     await api.post('/ingestion/refresh');
-    expect(requests[1].headers?.get('X-Admin-Session')).toBeUndefined();
+    expect(getHeader(requests[1], 'X-Admin-Session')).toBeUndefined();
   });
 });
