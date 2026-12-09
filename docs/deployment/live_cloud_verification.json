@@ -1,0 +1,82 @@
+{
+  "checked_at_utc": "2026-12-09T07:11:40Z",
+  "note": "Prompt URL newslens-api-w81o.onrender.com returned 404 (x-render-routing: no-server); actual deployed URL configured in frontend/vite.config.ts is newslens-api-w81u.onrender.com.",
+  "w81o_health_status": 404,
+  "vercel_frontend": {
+    "url": "https://news-lens-opal.vercel.app",
+    "status_code": 200
+  },
+  "GET /api/v1/health": {
+    "status_code": 200,
+    "latency_ms": 733.4
+  },
+  "GET /api/v1/health/ready": {
+    "status_code": 200,
+    "latency_ms": 674.9,
+    "data": {
+      "ready": true,
+      "database": "connected",
+      "ml_model": "loaded",
+      "fact_checks_indexed": 8,
+      "retriever": "ready"
+    }
+  },
+  "GET /api/v1/dashboard/summary": {
+    "status_code": 200,
+    "latency_ms": 877.1,
+    "total_articles": 2514,
+    "active_sources_count": 15
+  },
+  "GET /api/v1/articles?limit=5": {
+    "status_code": 200,
+    "latency_ms": 572.7,
+    "total_matching": null,
+    "items_returned": 20,
+    "search_mode": null
+  },
+  "GET /api/v1/articles?q=India&search_mode=fts": {
+    "status_code": 200,
+    "latency_ms": 546.0,
+    "total_matching": null,
+    "items_returned": 20,
+    "search_mode": null
+  },
+  "GET /api/v1/integrations": {
+    "status_code": 200,
+    "latency_ms": 568.8,
+    "counts": {
+      "total_registered": 23,
+      "active_count": 20,
+      "enabled_count": 16,
+      "configured_count": 16,
+      "operational_count": 0,
+      "degraded_or_failed_count": 16,
+      "configured_not_tested_count": 0,
+      "disabled_count": 4,
+      "awaiting_credentials_count": 0,
+      "backlog_count": 2,
+      "retired_count": 1
+    },
+    "has_new_partition_fields": true,
+    "sample_rss_status": "degraded",
+    "gdelt_status": "rate_limited"
+  },
+  "GET /api/v1/methodology": {
+    "status_code": 200,
+    "latency_ms": 562.1,
+    "keys": [
+      "architecture_stack",
+      "dataset_split",
+      "limitations",
+      "performance_metrics",
+      "pipeline_stages",
+      "status",
+      "version"
+    ]
+  },
+  "cors_preflight": {
+    "status_code": 200,
+    "allow_origin": "https://news-lens-opal.vercel.app"
+  },
+  "unauth_diagnose_status": 401
+}
