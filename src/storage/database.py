@@ -764,6 +764,122 @@ class DatabaseManager:
             row = cursor.fetchone()
             return dict(row) if row else None
 
+    def get_all_provider_telemetry_snapshot(
+        self,
+        quota_budgets: Dict[str, tuple[int, int]],
+        history_limit: int = 5,
+    ) -> Dict[str, Any]:
+        """Batch-loads source_status, runtime_state, request history, and quota stats in one connection."""
+        now = datetime.now(timezone.utc)
+        iso_24h = (now - timedelta(days=1)).isoformat()
+        iso_15m = (now - timedelta(minutes=15)).isoformat()
+        iso_stale_cutoff = (now - timedelta(seconds=300)).isoformat()
+
+        source_statuses: Dict[str, Dict[str, Any]] = {}
+        runtime_states: Dict[str, Dict[str, Any]] = {}
+        recent_history: Dict[str, List[Dict[str, Any]]] = {}
+        quota_telemetry: Dict[str, Dict[str, Any]] = {}
+
+        with self._connect() as conn:
+            cursor = conn.cursor()
+
+            cursor.execute("SELECT * FROM source_status")
+            for row in cursor.fetchall():
+                d = dict(row)
+                source_statuses[str(d["source_name"])] = d
+
+            try:
+                cursor.execute("SELECT * FROM provider_runtime_state")
+                for row in cursor.fetchall():
+                    d = dict(row)
+                    runtime_states[str(d["provider_id"])] = d
+            except sqlite3.Error:
+                pass
+
+            try:
+                cursor.execute(
+                    """
+                    SELECT provider_id, requested_at as timestamp, outcome as status, status_code as http_status, latency_ms
+                    FROM (
+                        SELECT provider_id, requested_at, outcome, status_code, latency_ms,
+                               ROW_NUMBER() OVER (PARTITION BY provider_id ORDER BY requested_at DESC) AS rn
+                        FROM provider_request_log
+                    )
+                    WHERE rn <= ?
+                    ORDER BY provider_id, timestamp DESC
+                    """,
+                    (history_limit,),
+                )
+                for row in cursor.fetchall():
+                    d = dict(row)
+                    pid = str(d.pop("provider_id"))
+                    recent_history.setdefault(pid, []).append(d)
+            except sqlite3.Error:
+                pass
+
+            if quota_budgets:
+                try:
+                    cursor.execute(
+                        """
+                        SELECT provider_id,
+                               COUNT(*) AS daily_requests,
+                               COALESCE(SUM(credits_consumed), 0) AS daily_credits
+                        FROM provider_request_log
+                        WHERE requested_at >= ?
+                          AND (
+                            (outcome NOT IN ('reserved', 'canceled') AND credits_consumed > 0)
+                            OR (outcome = 'reserved' AND requested_at >= ?)
+                          )
+                        GROUP BY provider_id
+                        """,
+                        (iso_24h, iso_stale_cutoff),
+                    )
+                    daily_map = {str(r[0]): (int(r[1]), int(r[2])) for r in cursor.fetchall()}
+
+                    cursor.execute(
+                        """
+                        SELECT provider_id, COALESCE(SUM(credits_consumed), 0) AS used_15m
+                        FROM provider_request_log
+                        WHERE requested_at >= ?
+                          AND (
+                            (outcome NOT IN ('reserved', 'canceled') AND credits_consumed > 0)
+                            OR (outcome = 'reserved' AND requested_at >= ?)
+                          )
+                        GROUP BY provider_id
+                        """,
+                        (iso_15m, iso_stale_cutoff),
+                    )
+                    used15_map = {str(r[0]): int(r[1]) for r in cursor.fetchall()}
+                except sqlite3.Error:
+                    daily_map = {}
+                    used15_map = {}
+
+                for pid, (daily_budget, rolling_15m_budget) in quota_budgets.items():
+                    daily_requests, daily_credits = daily_map.get(pid, (0, 0))
+                    used_15m = used15_map.get(pid, 0)
+                    hist = recent_history.get(pid, [])
+                    last_entry = hist[0] if hist else None
+                    quota_telemetry[pid] = {
+                        "provider_id": pid,
+                        "daily_requests_used": daily_requests,
+                        "daily_requests_budget": daily_budget,
+                        "daily_credits_estimated": daily_credits,
+                        "rolling_15m_used": used_15m,
+                        "rolling_15m_budget": rolling_15m_budget,
+                        "is_exhausted": (
+                            (daily_requests >= daily_budget) or (used_15m >= rolling_15m_budget)
+                        ),
+                        "last_request_at": last_entry["timestamp"] if last_entry else None,
+                        "last_outcome": last_entry["status"] if last_entry else None,
+                    }
+
+        return {
+            "source_statuses": source_statuses,
+            "runtime_states": runtime_states,
+            "recent_history": recent_history,
+            "quota_telemetry": quota_telemetry,
+        }
+
     def set_feed_cache(
         self,
         url: str,
@@ -1591,8 +1707,9 @@ class DatabaseManager:
             missing_fc = 0
             orphaned_fc = 0
 
-            cursor.execute("SELECT COUNT(*) FROM articles")
-            articles_relational = cursor.fetchone()[0]
+            cursor.execute("SELECT id FROM articles")
+            article_rel_ids = {r[0] for r in cursor.fetchall()}
+            articles_relational = len(article_rel_ids)
 
             cursor.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='articles_fts'")
             if cursor.fetchone():
@@ -1603,25 +1720,20 @@ class DatabaseManager:
                     articles_fts_ok = True
                 except Exception as exc:
                     logger.warning("articles_fts integrity check failed: %s", exc)
-                cursor.execute("SELECT COUNT(*) FROM articles_fts")
-                articles_indexed = cursor.fetchone()[0]
+                cursor.execute("SELECT id FROM articles_fts")
+                article_fts_ids = {r[0] for r in cursor.fetchall()}
+                articles_indexed = len(article_fts_ids)
+                missing_articles = len(article_rel_ids - article_fts_ids)
+                orphaned_articles = len(article_fts_ids - article_rel_ids)
 
-                cursor.execute(
-                    "SELECT COUNT(*) FROM articles a WHERE NOT EXISTS (SELECT 1 FROM articles_fts f WHERE f.id = a.id)"
-                )
-                missing_articles = cursor.fetchone()[0]
-
-                cursor.execute(
-                    "SELECT COUNT(*) FROM articles_fts f WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = f.id)"
-                )
-                orphaned_articles = cursor.fetchone()[0]
-
+            fc_rel_ids: set[str] = set()
             cursor.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fact_check_claims'"
             )
             if cursor.fetchone():
-                cursor.execute("SELECT COUNT(*) FROM fact_check_claims")
-                fc_relational = cursor.fetchone()[0]
+                cursor.execute("SELECT id FROM fact_check_claims")
+                fc_rel_ids = {r[0] for r in cursor.fetchall()}
+                fc_relational = len(fc_rel_ids)
 
             cursor.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fact_check_claims_fts'"
@@ -1634,18 +1746,11 @@ class DatabaseManager:
                     fc_fts_ok = True
                 except Exception as exc:
                     logger.warning("fact_check_claims_fts integrity check failed: %s", exc)
-                cursor.execute("SELECT COUNT(*) FROM fact_check_claims_fts")
-                fc_indexed = cursor.fetchone()[0]
-
-                cursor.execute(
-                    "SELECT COUNT(*) FROM fact_check_claims fc WHERE NOT EXISTS (SELECT 1 FROM fact_check_claims_fts f WHERE f.id = fc.id)"
-                )
-                missing_fc = cursor.fetchone()[0]
-
-                cursor.execute(
-                    "SELECT COUNT(*) FROM fact_check_claims_fts f WHERE NOT EXISTS (SELECT 1 FROM fact_check_claims fc WHERE fc.id = f.id)"
-                )
-                orphaned_fc = cursor.fetchone()[0]
+                cursor.execute("SELECT id FROM fact_check_claims_fts")
+                fc_fts_ids = {r[0] for r in cursor.fetchall()}
+                fc_indexed = len(fc_fts_ids)
+                missing_fc = len(fc_rel_ids - fc_fts_ids)
+                orphaned_fc = len(fc_fts_ids - fc_rel_ids)
 
         is_consistent = (
             articles_fts_ok

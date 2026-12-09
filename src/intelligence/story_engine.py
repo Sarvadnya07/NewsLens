@@ -155,46 +155,116 @@ def extract_wire_agency(article: NormalizedArticle) -> Optional[str]:
     return None
 
 
+_TOKEN_PATTERN_RE = re.compile(r"(?u)\b\w\w+\b")
+
+
+def _ngram_l2_vector(text: str) -> tuple[dict[str, int], float]:
+    """Builds unigram+bigram counts and L2 norm matching TfidfVectorizer(ngram_range=(1,2), use_idf=False)."""
+    if not text:
+        return {}, 0.0
+    tokens = _TOKEN_PATTERN_RE.findall(text.lower())
+    if not tokens:
+        return {}, 0.0
+    counts: dict[str, int] = {}
+    for tok in tokens:
+        counts[tok] = counts.get(tok, 0) + 1
+    for i in range(len(tokens) - 1):
+        bg = f"{tokens[i]} {tokens[i + 1]}"
+        counts[bg] = counts.get(bg, 0) + 1
+    norm_sq = sum(v * v for v in counts.values())
+    return counts, (norm_sq**0.5) if norm_sq > 0 else 0.0
+
+
+def _cosine_from_vectors(
+    vec_a: tuple[dict[str, int], float],
+    vec_b: tuple[dict[str, int], float],
+) -> float:
+    counts_a, norm_a = vec_a
+    counts_b, norm_b = vec_b
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    if len(counts_a) > len(counts_b):
+        counts_a, counts_b = counts_b, counts_a
+    dot = sum(v * counts_b[k] for k, v in counts_a.items() if k in counts_b)
+    if dot <= 0:
+        return 0.0
+    return max(0.0, min(1.0, float(dot / (norm_a * norm_b))))
+
+
 def _pairwise_tfidf_cosine(text_a: str, text_b: str) -> float:
     if not text_a or not text_b:
         return 0.0
     if text_a == text_b:
         return 1.0
-    try:
-        vec = TfidfVectorizer(ngram_range=(1, 2), min_df=1, use_idf=False)
-        mat = vec.fit_transform([text_a, text_b])
-        sim = float(cosine_similarity(mat[0:1], mat[1:2])[0, 0])
-        return max(0.0, min(1.0, sim))
-    except Exception:
-        return 0.0
+    return _cosine_from_vectors(_ngram_l2_vector(text_a), _ngram_l2_vector(text_b))
 
 
-def compute_article_similarity(
-    article_a: NormalizedArticle,
-    article_b: NormalizedArticle,
+@dataclass(frozen=True)
+class _PreparedArticle:
+    norm_title: str
+    norm_desc: str
+    norm_url: str
+    title_vec: tuple[dict[str, int], float]
+    desc_vec: tuple[dict[str, int], float]
+    keywords: set[str]
+    wire_agency: Optional[str]
+    pub_lower: str
+    missing_pub: bool
+
+
+def _prepare_article_features(article: NormalizedArticle) -> _PreparedArticle:
+    norm_title = normalize_article_text(article.title)
+    norm_desc = normalize_article_text(article.summary)
+    norm_url = normalize_canonical_url(article.url)
+    combined_norm = f"{norm_title} {norm_desc}".strip()
+    keywords = {
+        tok
+        for tok in combined_norm.split()
+        if len(tok) >= 3 and tok not in _STOPWORDS and not tok.isdigit()
+    }
+    pub = str(article.publisher or "").strip()
+    pub_lower = pub.lower()
+    missing_pub = not pub or pub_lower == "unknown"
+    return _PreparedArticle(
+        norm_title=norm_title,
+        norm_desc=norm_desc,
+        norm_url=norm_url,
+        title_vec=_ngram_l2_vector(norm_title),
+        desc_vec=_ngram_l2_vector(norm_desc) if norm_desc else ({}, 0.0),
+        keywords=keywords,
+        wire_agency=extract_wire_agency(article),
+        pub_lower=pub_lower,
+        missing_pub=missing_pub,
+    )
+
+
+def _compute_prepared_similarity(
+    pa: _PreparedArticle,
+    pb: _PreparedArticle,
     config: Optional[StorySimilarityConfig] = None,
 ) -> Dict[str, Any]:
-    """Computes explainable multi-signal similarity between two articles."""
     cfg = config or StorySimilarityConfig()
-    title_a = normalize_article_text(article_a.title)
-    title_b = normalize_article_text(article_b.title)
-    desc_a = normalize_article_text(article_a.summary)
-    desc_b = normalize_article_text(article_b.summary)
+    exact_title_match = bool(pa.norm_title and pa.norm_title == pb.norm_title)
+    exact_url_match = bool(pa.norm_url and pa.norm_url == pb.norm_url)
 
-    url_a = normalize_canonical_url(article_a.url)
-    url_b = normalize_canonical_url(article_b.url)
+    title_sim = (
+        1.0
+        if exact_title_match
+        else (
+            _cosine_from_vectors(pa.title_vec, pb.title_vec)
+            if pa.norm_title and pb.norm_title
+            else 0.0
+        )
+    )
+    has_both_descriptions = bool(pa.norm_desc and pb.norm_desc)
+    desc_sim = (
+        (1.0 if pa.norm_desc == pb.norm_desc else _cosine_from_vectors(pa.desc_vec, pb.desc_vec))
+        if has_both_descriptions
+        else 0.0
+    )
 
-    exact_title_match = bool(title_a and title_a == title_b)
-    exact_url_match = bool(url_a and url_a == url_b)
-
-    title_sim = _pairwise_tfidf_cosine(title_a, title_b)
-    has_both_descriptions = bool(desc_a and desc_b)
-    desc_sim = _pairwise_tfidf_cosine(desc_a, desc_b) if has_both_descriptions else 0.0
-
-    kw_a = set(extract_content_keywords(f"{article_a.title} {article_a.summary or ''}"))
-    kw_b = set(extract_content_keywords(f"{article_b.title} {article_b.summary or ''}"))
-    union_kw = kw_a | kw_b
-    shared_kw = sorted(kw_a & kw_b)
+    union_kw = pa.keywords | pb.keywords
+    shared_kw = sorted(pa.keywords & pb.keywords)
     kw_overlap = (len(shared_kw) / len(union_kw)) if union_kw else 0.0
 
     if exact_title_match or exact_url_match:
@@ -217,25 +287,20 @@ def compute_article_similarity(
         evidence.append("Summary comparison unavailable for one or both articles")
     evidence.append(f"Keyword overlap={round(kw_overlap, 3)} ({len(shared_kw)} shared terms)")
 
-    wire_a = extract_wire_agency(article_a)
-    wire_b = extract_wire_agency(article_b)
-    shared_wire = wire_a if (wire_a and wire_a == wire_b) else None
-    any_wire = wire_a or wire_b
+    shared_wire = pa.wire_agency if (pa.wire_agency and pa.wire_agency == pb.wire_agency) else None
+    any_wire = pa.wire_agency or pb.wire_agency
     if shared_wire:
         evidence.append(f"Both articles cite wire service: {shared_wire}")
     elif any_wire:
         evidence.append(f"Wire service attribution present: {any_wire}")
 
-    pub_a = str(article_a.publisher or "").strip()
-    pub_b = str(article_b.publisher or "").strip()
-    missing_pub = not pub_a or not pub_b or "unknown" in {pub_a.lower(), pub_b.lower()}
-
+    missing_pub = pa.missing_pub or pb.missing_pub
     rel_type, confidence, is_fact = _classify_pair(
         combined=combined,
         kw_overlap=kw_overlap,
         exact_title_match=exact_title_match,
         exact_url_match=exact_url_match,
-        same_publisher=(pub_a.lower() == pub_b.lower() and not missing_pub),
+        same_publisher=(pa.pub_lower == pb.pub_lower and not missing_pub),
         missing_publisher=missing_pub,
         shared_wire=shared_wire,
         any_wire=any_wire,
@@ -256,6 +321,19 @@ def compute_article_similarity(
         "is_deterministic_fact": is_fact,
         "evidence": evidence,
     }
+
+
+def compute_article_similarity(
+    article_a: NormalizedArticle,
+    article_b: NormalizedArticle,
+    config: Optional[StorySimilarityConfig] = None,
+) -> Dict[str, Any]:
+    """Computes explainable multi-signal similarity between two articles."""
+    return _compute_prepared_similarity(
+        _prepare_article_features(article_a),
+        _prepare_article_features(article_b),
+        config,
+    )
 
 
 def _classify_pair(
@@ -337,11 +415,10 @@ class StoryIntelligenceEngine:
         ordered = sorted(articles, key=_canonical_article_key)
         n = len(ordered)
 
+        prepared = [_prepare_article_features(a) for a in ordered]
+
         # Fast vectorized matrix for candidate pruning, followed by multi-signal refinement
-        texts = [
-            f"{normalize_article_text(a.title)} {normalize_article_text(a.summary)}".strip()
-            for a in ordered
-        ]
+        texts = [f"{p.norm_title} {p.norm_desc}".strip() for p in prepared]
         try:
             vec = TfidfVectorizer(ngram_range=(1, 2), min_df=1)
             tfidf = vec.fit_transform(texts)
@@ -351,18 +428,20 @@ class StoryIntelligenceEngine:
 
         adjacency: List[List[int]] = [[] for _ in range(n)]
         pair_details: Dict[Tuple[int, int], Dict[str, Any]] = {}
+        coarse_floor = max(0.20, self.config.similar_threshold - 0.25)
 
         for i in range(n):
+            pi = prepared[i]
             for j in range(i + 1, n):
-                if float(coarse_sim[i, j]) < max(0.20, self.config.similar_threshold - 0.25):
+                pj = prepared[j]
+                if float(coarse_sim[i, j]) < coarse_floor:
                     # Also check exact URL/title match in case text vectors differed
-                    if normalize_article_text(ordered[i].title) != normalize_article_text(
-                        ordered[j].title
-                    ) and normalize_canonical_url(ordered[i].url) != normalize_canonical_url(
-                        ordered[j].url
+                    if not (
+                        (pi.norm_title and pi.norm_title == pj.norm_title)
+                        or (pi.norm_url and pi.norm_url == pj.norm_url)
                     ):
                         continue
-                detail = compute_article_similarity(ordered[i], ordered[j], self.config)
+                detail = _compute_prepared_similarity(pi, pj, self.config)
                 if detail["combined_score"] >= self.config.similar_threshold or (
                     detail["shared_wire"] is not None
                     and detail["combined_score"] >= self.config.independent_floor

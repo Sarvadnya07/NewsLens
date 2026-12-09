@@ -118,23 +118,18 @@ class IntegrationManager:
             return "provider_error"
         return "configured_not_tested"
 
-    def get_provider_status(self, provider_id: str) -> Optional[Dict[str, Any]]:
-        """Returns comprehensive status telemetry for a single provider."""
-        descriptor = PROVIDER_REGISTRY.get(provider_id)
-        if not descriptor:
-            return None
-
+    def _assemble_provider_status(
+        self,
+        descriptor: ProviderDescriptor,
+        *,
+        db_status: Dict[str, Any],
+        runtime_state: Dict[str, Any],
+        quota: Optional[Dict[str, Any]],
+        recent_history: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
         configured, enabled = self._get_provider_state(descriptor)
-        db_status = self.db.get_source_status(descriptor.name) or {}
-        quota = self._quota_shape(provider_id)
-
         last_evidence_at = db_status.get("last_attempt_at") or db_status.get("last_refresh_at")
         evidence_is_fresh = self._evidence_is_fresh(last_evidence_at)
-
-        try:
-            runtime_state: Dict[str, Any] = self.db.get_provider_runtime_state(descriptor.id) or {}
-        except Exception:  # pragma: no cover - telemetry must not fail the endpoint
-            runtime_state = {}
         cooldown_remaining = self._compute_cooldown_remaining(runtime_state)
 
         last_status: Optional[str] = None
@@ -193,15 +188,58 @@ class IntegrationManager:
             "supported_profiles": list(descriptor.supported_profiles),
             "documentation_url": descriptor.documentation_url,
             "terms_url": descriptor.terms_url,
-            "recent_history": (
-                self.db.get_provider_recent_history(descriptor.id, limit=5)
-                if hasattr(self.db, "get_provider_recent_history")
-                else []
-            ),
+            "recent_history": recent_history,
         }
+
+    def get_provider_status(self, provider_id: str) -> Optional[Dict[str, Any]]:
+        """Returns comprehensive status telemetry for a single provider."""
+        descriptor = PROVIDER_REGISTRY.get(provider_id)
+        if not descriptor:
+            return None
+
+        db_status = self.db.get_source_status(descriptor.name) or {}
+        quota = self._quota_shape(provider_id)
+        try:
+            runtime_state: Dict[str, Any] = self.db.get_provider_runtime_state(descriptor.id) or {}
+        except Exception:  # pragma: no cover - telemetry must not fail the endpoint
+            runtime_state = {}
+        recent_history = (
+            self.db.get_provider_recent_history(descriptor.id, limit=5)
+            if hasattr(self.db, "get_provider_recent_history")
+            else []
+        )
+        return self._assemble_provider_status(
+            descriptor,
+            db_status=db_status,
+            runtime_state=runtime_state,
+            quota=quota,
+            recent_history=recent_history,
+        )
 
     def get_all_provider_statuses(self) -> List[Dict[str, Any]]:
         """Returns current operational status for all registered providers."""
+        snapshot_fn = getattr(self.db, "get_all_provider_telemetry_snapshot", None)
+        if callable(snapshot_fn):
+            snap = snapshot_fn(quota_budgets=self._quota_budgets_map(), history_limit=5)
+            ss_map = snap.get("source_statuses", {})
+            rt_map = snap.get("runtime_states", {})
+            hist_map = snap.get("recent_history", {})
+            qt_map = snap.get("quota_telemetry", {})
+            return [
+                self._assemble_provider_status(
+                    descriptor,
+                    db_status=ss_map.get(descriptor.name) or {},
+                    runtime_state=rt_map.get(descriptor.id) or {},
+                    quota=(
+                        self._format_quota_dto(descriptor.id, qt_map[descriptor.id])
+                        if descriptor.id in qt_map
+                        else None
+                    ),
+                    recent_history=hist_map.get(descriptor.id, []),
+                )
+                for pid, descriptor in PROVIDER_REGISTRY.items()
+                if pid
+            ]
         statuses = (self.get_provider_status(pid) for pid in PROVIDER_REGISTRY if pid)
         return [status for status in statuses if status is not None]
 
@@ -578,33 +616,8 @@ class IntegrationManager:
         window = float(getattr(settings, "PROVIDER_STATUS_STALENESS_HOURS", 24.0) or 24.0)
         return datetime.now(timezone.utc) - observed <= timedelta(hours=window)
 
-    def _quota_shape(self, provider_id: str) -> Optional[Dict[str, Any]]:
-        """Maps the request ledger into the public quota DTO shape.
-
-        Returns ``None`` for providers without a NewsLens-managed request budget
-        so the API reports ``quota_supported: false`` instead of fabricated zeros.
-        """
-        if provider_id == CANONICAL_NEWSDATA_ID:
-            raw = self.db.get_provider_quota_telemetry(
-                provider_id=CANONICAL_NEWSDATA_ID,
-                daily_budget=self.newsdata.daily_budget,
-                rolling_15m_budget=self.newsdata.rolling_15m_budget,
-            )
-        elif provider_id == CANONICAL_CURRENTS_ID:
-            raw = self.db.get_provider_quota_telemetry(
-                provider_id=CANONICAL_CURRENTS_ID,
-                daily_budget=self.currents.daily_budget,
-                rolling_15m_budget=self.currents.rolling_15m_budget,
-            )
-        elif provider_id == CANONICAL_GUARDIAN_ID:
-            raw = self.db.get_provider_quota_telemetry(
-                provider_id=CANONICAL_GUARDIAN_ID,
-                daily_budget=self.guardian.daily_budget,
-                rolling_15m_budget=self.guardian.rolling_15m_budget,
-            )
-        else:
-            return None
-
+    @staticmethod
+    def _format_quota_dto(provider_id: str, raw: Dict[str, Any]) -> Dict[str, Any]:
         limit = int(raw.get("daily_requests_budget") or 0)
         used = int(raw.get("daily_requests_used") or 0)
         return {
@@ -624,6 +637,30 @@ class IntegrationManager:
             "last_outcome": raw.get("last_outcome"),
             "last_updated_at": datetime.now(timezone.utc).isoformat(),
         }
+
+    def _quota_budgets_map(self) -> Dict[str, tuple[int, int]]:
+        return {
+            CANONICAL_NEWSDATA_ID: (self.newsdata.daily_budget, self.newsdata.rolling_15m_budget),
+            CANONICAL_CURRENTS_ID: (self.currents.daily_budget, self.currents.rolling_15m_budget),
+            CANONICAL_GUARDIAN_ID: (self.guardian.daily_budget, self.guardian.rolling_15m_budget),
+        }
+
+    def _quota_shape(self, provider_id: str) -> Optional[Dict[str, Any]]:
+        """Maps the request ledger into the public quota DTO shape.
+
+        Returns ``None`` for providers without a NewsLens-managed request budget
+        so the API reports ``quota_supported: false`` instead of fabricated zeros.
+        """
+        budgets = self._quota_budgets_map().get(provider_id)
+        if budgets is None:
+            return None
+        daily_budget, rolling_15m_budget = budgets
+        raw = self.db.get_provider_quota_telemetry(
+            provider_id=provider_id,
+            daily_budget=daily_budget,
+            rolling_15m_budget=rolling_15m_budget,
+        )
+        return self._format_quota_dto(provider_id, raw)
 
     def _get_provider_state(self, descriptor: ProviderDescriptor) -> tuple[bool, bool]:
         """Returns (is_configured, is_enabled) for a provider."""

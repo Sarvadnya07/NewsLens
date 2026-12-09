@@ -1,0 +1,225 @@
+{
+  "phase": "after",
+  "measured_at": "2026-12-09T06:16:31.821752+00:00",
+  "components": {
+    "check_fts_integrity": {
+      "n": 10,
+      "p50_ms": 24.83,
+      "p95_ms": 26.78,
+      "p99_ms": 27.71,
+      "mean_ms": 25.12,
+      "max_ms": 27.94
+    },
+    "get_all_provider_statuses": {
+      "n": 20,
+      "p50_ms": 2.13,
+      "p95_ms": 4.46,
+      "p99_ms": 32.53,
+      "mean_ms": 4.04,
+      "max_ms": 39.54
+    },
+    "story_engine_250_articles": {
+      "n": 5,
+      "p50_ms": 96.01,
+      "p95_ms": 141.97,
+      "p99_ms": 150.54,
+      "mean_ms": 107.08,
+      "max_ms": 152.68
+    },
+    "topic_engine_250_articles": {
+      "n": 5,
+      "p50_ms": 115.05,
+      "p95_ms": 118.31,
+      "p99_ms": 118.85,
+      "mean_ms": 115.37,
+      "max_ms": 118.98
+    },
+    "ml_cold_load_ms": 195.79,
+    "ml_load_traced_peak_kb": 4386.11,
+    "ml_warm_predict": {
+      "n": 50,
+      "p50_ms": 5.06,
+      "p95_ms": 6.56,
+      "p99_ms": 6.88,
+      "mean_ms": 5.23,
+      "max_ms": 6.94
+    }
+  },
+  "api_endpoints": {
+    "GET /api/v1/health": {
+      "n": 20,
+      "p50_ms": 0.96,
+      "p95_ms": 1.23,
+      "p99_ms": 1.26,
+      "mean_ms": 1.0,
+      "max_ms": 1.27
+    },
+    "GET /api/v1/health/ready": {
+      "n": 20,
+      "p50_ms": 3.31,
+      "p95_ms": 4.01,
+      "p99_ms": 4.19,
+      "mean_ms": 3.35,
+      "max_ms": 4.23
+    },
+    "GET /api/v1/dashboard/summary": {
+      "n": 20,
+      "p50_ms": 20.27,
+      "p95_ms": 21.67,
+      "p99_ms": 21.74,
+      "mean_ms": 20.37,
+      "max_ms": 21.75
+    },
+    "GET /api/v1/articles?limit=20": {
+      "n": 20,
+      "p50_ms": 7.72,
+      "p95_ms": 8.7,
+      "p99_ms": 9.36,
+      "mean_ms": 7.87,
+      "max_ms": 9.53
+    },
+    "GET /api/v1/articles?q=India&search_mode=fts": {
+      "n": 20,
+      "p50_ms": 7.36,
+      "p95_ms": 8.4,
+      "p99_ms": 8.55,
+      "mean_ms": 7.52,
+      "max_ms": 8.59
+    },
+    "GET /api/v1/articles/search/health": {
+      "n": 20,
+      "p50_ms": 28.82,
+      "p95_ms": 30.14,
+      "p99_ms": 30.61,
+      "mean_ms": 28.91,
+      "max_ms": 30.73
+    },
+    "GET /api/v1/coverage/clusters?limit=5": {
+      "n": 20,
+      "p50_ms": 5.74,
+      "p95_ms": 6.22,
+      "p99_ms": 6.3,
+      "mean_ms": 5.71,
+      "max_ms": 6.32
+    },
+    "GET /api/v1/coverage/stories?limit=20": {
+      "n": 20,
+      "p50_ms": 23.72,
+      "p95_ms": 26.27,
+      "p99_ms": 31.47,
+      "mean_ms": 24.06,
+      "max_ms": 32.78
+    },
+    "GET /api/v1/coverage/topics?limit=20": {
+      "n": 20,
+      "p50_ms": 49.97,
+      "p95_ms": 55.15,
+      "p99_ms": 91.61,
+      "mean_ms": 52.49,
+      "max_ms": 100.72
+    },
+    "GET /api/v1/integrations": {
+      "n": 20,
+      "p50_ms": 4.75,
+      "p95_ms": 6.03,
+      "p99_ms": 6.07,
+      "mean_ms": 4.84,
+      "max_ms": 6.08
+    },
+    "GET /api/v1/ingestion/status": {
+      "n": 20,
+      "p50_ms": 69.12,
+      "p95_ms": 71.43,
+      "p99_ms": 71.78,
+      "mean_ms": 68.74,
+      "max_ms": 71.87
+    },
+    "POST /api/v1/analysis": {
+      "n": 20,
+      "p50_ms": 27.14,
+      "p95_ms": 32.65,
+      "p99_ms": 32.75,
+      "mean_ms": 27.84,
+      "max_ms": 32.77
+    },
+    "POST /api/v1/evidence/search": {
+      "n": 20,
+      "p50_ms": 4.82,
+      "p95_ms": 5.75,
+      "p99_ms": 6.19,
+      "mean_ms": 4.86,
+      "max_ms": 6.3
+    }
+  },
+  "sqlite_query_plans": {
+    "articles_effective_date": [
+      "SCAN articles USING INDEX idx_articles_effective_date"
+    ],
+    "articles_source_type": [
+      "SEARCH articles USING INDEX idx_articles_source (source_type=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "articles_publisher": [
+      "SCAN articles USING INDEX idx_articles_effective_date"
+    ],
+    "discoveries_article_id": [
+      "SEARCH article_discoveries USING COVERING INDEX idx_article_discoveries_article (article_id=?)"
+    ]
+  },
+  "frontend_bundle": {
+    "present": true,
+    "total_bytes": 1480810,
+    "assets": [
+      {
+        "name": "EvidenceCoveragePage-Du_6vf5u.js",
+        "bytes": 487615,
+        "kb": 476.19
+      },
+      {
+        "name": "index-BvpOp3wu.js",
+        "bytes": 391778,
+        "kb": 382.6
+      },
+      {
+        "name": "MethodologyPage-JMM-2Hlr.js",
+        "bytes": 390957,
+        "kb": 381.79
+      },
+      {
+        "name": "index-CgP3S5ys.css",
+        "bytes": 91949,
+        "kb": 89.79
+      },
+      {
+        "name": "IntegrationsPage-BuC-th-x.js",
+        "bytes": 29312,
+        "kb": 28.62
+      },
+      {
+        "name": "DashboardPage-_gzQVpDW.js",
+        "bytes": 28593,
+        "kb": 27.92
+      },
+      {
+        "name": "NewsMonitorPage-CaxJkjq9.js",
+        "bytes": 25436,
+        "kb": 24.84
+      },
+      {
+        "name": "AnalyzeArticlePage-BK4Aejj5.js",
+        "bytes": 22151,
+        "kb": 21.63
+      },
+      {
+        "name": "EmptyState-BK-d_WJs.js",
+        "bytes": 7001,
+        "kb": 6.84
+      },
+      {
+        "name": "PageHeader-y6yNvYTC.js",
+        "bytes": 1280,
+        "kb": 1.25
+      }
+    ]
+  }
+}
