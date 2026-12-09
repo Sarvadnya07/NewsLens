@@ -32,13 +32,13 @@ services:
       - key: NEWSDATA_ENABLED
         value: "false"
       - key: GDELT_ENABLED
-        value: "false"
+        value: "true"
       - key: PIB_ENABLED
-        value: "false"
+        value: "true"
       - key: ABP_RSS_ENABLED
-        value: "false"
+        value: "true"
       - key: AMAR_UJALA_RSS_ENABLED
-        value: "false"
+        value: "true"
       - key: GOOGLE_FACTCHECK_ENABLED
         value: "false"
       - key: GUARDIAN_ENABLED

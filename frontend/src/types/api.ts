@@ -468,10 +468,16 @@ export interface ProviderQuotaTelemetry {
 
 export interface IntegrationsOverview {
   total_registered: number;
+  active_count?: number;
+  enabled_count?: number;
   configured_count: number;
   operational_count: number;
+  degraded_or_failed_count?: number;
+  configured_not_tested_count?: number;
   disabled_count: number;
   awaiting_credentials_count: number;
+  backlog_count?: number;
+  retired_count?: number;
   providers: ProviderStatusItem[];
 }
 

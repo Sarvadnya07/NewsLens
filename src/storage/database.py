@@ -526,14 +526,20 @@ class DatabaseManager:
         latency_ms: Optional[float] = None,
         new_items_inserted: int = 0,
         is_active: Optional[int] = None,
+        is_ingestion: bool = True,
     ) -> None:
         """Writes one source_status row inside the caller's transaction.
 
         Kept private so article writes and their telemetry can commit atomically.
+        Only actual ingestion attempts (``is_ingestion=True``) advance
+        ``last_successful_refresh_at``; reachability probes leave any existing
+        ingestion timestamp intact (or ``None`` when never ingested).
         """
         now = datetime.now(timezone.utc).isoformat()
         clean_status = status if status in VALID_PROVIDER_STATUSES else "provider_unavailable"
-        last_successful = now if clean_status == "success" else None
+        last_successful = (
+            now if (is_ingestion and clean_status in ("success", "no_results")) else None
+        )
 
         # Retired sources remain inactive
         active_val = 0 if "Deccan" in source_name else (1 if is_active is None else int(is_active))
@@ -587,10 +593,12 @@ class DatabaseManager:
         latency_ms: Optional[float] = None,
         new_items_inserted: int = 0,
         is_active: Optional[int] = None,
+        is_ingestion: bool = True,
     ) -> None:
         """Records or updates the last known outcome and operational telemetry for a source.
 
-        Preserves existing last_successful_refresh_at if current attempt did not succeed.
+        Preserves existing last_successful_refresh_at if current attempt did not succeed
+        or was a non-ingestion reachability probe (``is_ingestion=False``).
         """
         with self._connect() as conn:
             self._write_source_status(
@@ -604,6 +612,7 @@ class DatabaseManager:
                 latency_ms=latency_ms,
                 new_items_inserted=new_items_inserted,
                 is_active=is_active,
+                is_ingestion=is_ingestion,
             )
             conn.commit()
 

@@ -353,15 +353,20 @@ AMAR_UJALA_RSS_ENABLED=true`;
           <div className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1 font-serif tabular-nums">
             {overview.total_registered}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Canonical registry total</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            {overview.active_count ?? providers.filter((p) => p.is_active).length} active ·{' '}
+            {(overview.backlog_count ?? 0) + (overview.retired_count ?? 0)} backlog/retired
+          </div>
         </div>
 
         <div className="bg-white dark:bg-[#101C2C] p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Configured & Active</div>
+          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Configured &amp; Active</div>
           <div className="text-2xl font-bold text-teal-600 dark:text-teal-400 mt-1 font-serif tabular-nums">
             {overview.configured_count}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Credentials or feeds present</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            {overview.enabled_count ?? overview.configured_count} enabled · {overview.configured_not_tested_count ?? 0} untested
+          </div>
         </div>
 
         <div className="bg-white dark:bg-[#101C2C] p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
@@ -369,7 +374,9 @@ AMAR_UJALA_RSS_ENABLED=true`;
           <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 font-serif tabular-nums">
             {overview.operational_count}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Successful sync verified</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            Fresh ingestion verified · {overview.degraded_or_failed_count ?? 0} degraded/failed
+          </div>
         </div>
 
         <div className="bg-white dark:bg-[#101C2C] p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
@@ -377,15 +384,15 @@ AMAR_UJALA_RSS_ENABLED=true`;
           <div className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1 font-serif tabular-nums">
             {overview.awaiting_credentials_count}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Requires API key in .env</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Enabled, missing API key</div>
         </div>
 
         <div className="bg-white dark:bg-[#101C2C] p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Disabled / Inactive</div>
+          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Disabled</div>
           <div className="text-2xl font-bold text-slate-400 mt-1 font-serif tabular-nums">
             {overview.disabled_count}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Turned off in settings</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Active providers turned off</div>
         </div>
       </div>
 

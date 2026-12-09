@@ -1361,8 +1361,10 @@ class ProviderDiagnosticsRunner:
             can_ingest=can_ingest,
         )
 
-        # Persist diagnostic outcome into database if database handle is present
-        if self.db:
+        # Persist diagnostic outcome into database if database handle is present,
+        # without writing fake failures for misconfigured/disabled providers and without
+        # forging last_successful_refresh_at on non-ingestion reachability probes.
+        if self.db and overall_status not in ("misconfigured", "not_configured", "disabled"):
             try:
                 self.db.record_source_status(
                     source_name=descriptor.name,
@@ -1390,6 +1392,7 @@ class ProviderDiagnosticsRunner:
                     latency_ms=duration_ms,
                     new_items_inserted=0,
                     is_active=1 if descriptor.is_active else 0,
+                    is_ingestion=False,
                 )
             except Exception as exc:
                 logger.warning(

@@ -2511,18 +2511,43 @@
         "type": "string"
       },
       "IntegrationsOverview": {
-        "description": "Registry-wide aggregates for the Integrations page.",
+        "description": "Registry-wide aggregates for the Integrations page.\n\n``operational_count``, ``degraded_or_failed_count``, ``configured_not_tested_count``,\n``awaiting_credentials_count``, ``disabled_count``, ``backlog_count``, and\n``retired_count`` form an exact mutually exclusive partition of ``total_registered``.\n``active_count``, ``enabled_count``, and ``configured_count`` report non-exclusive\ncapability flags across the registry.",
         "properties": {
+          "active_count": {
+            "default": 0,
+            "title": "Active Count",
+            "type": "integer"
+          },
           "awaiting_credentials_count": {
             "title": "Awaiting Credentials Count",
+            "type": "integer"
+          },
+          "backlog_count": {
+            "default": 0,
+            "title": "Backlog Count",
             "type": "integer"
           },
           "configured_count": {
             "title": "Configured Count",
             "type": "integer"
           },
+          "configured_not_tested_count": {
+            "default": 0,
+            "title": "Configured Not Tested Count",
+            "type": "integer"
+          },
+          "degraded_or_failed_count": {
+            "default": 0,
+            "title": "Degraded Or Failed Count",
+            "type": "integer"
+          },
           "disabled_count": {
             "title": "Disabled Count",
+            "type": "integer"
+          },
+          "enabled_count": {
+            "default": 0,
+            "title": "Enabled Count",
             "type": "integer"
           },
           "operational_count": {
@@ -2535,6 +2560,11 @@
             },
             "title": "Providers",
             "type": "array"
+          },
+          "retired_count": {
+            "default": 0,
+            "title": "Retired Count",
+            "type": "integer"
           },
           "total_registered": {
             "title": "Total Registered",

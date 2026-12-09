@@ -129,18 +129,33 @@ def get_integrations_overview(
     items = [ProviderStatusItem(**p) for p in providers_raw]
 
     total = len(items)
-    configured = sum(1 for p in items if p.is_configured and p.is_active)
+    active = sum(1 for p in items if p.is_active)
+    enabled = sum(1 for p in items if p.is_active and p.is_enabled)
+    configured = sum(1 for p in items if p.is_active and p.is_configured)
+
     operational = sum(1 for p in items if p.status_label == "operational")
-    disabled = sum(1 for p in items if not p.is_enabled and p.is_active)
-    awaiting = sum(1 for p in items if p.requires_api_key and not p.is_configured and p.is_active)
+    degraded_or_failed = sum(
+        1 for p in items if p.status_label in ("degraded", "rate_limited", "provider_error")
+    )
+    configured_not_tested = sum(1 for p in items if p.status_label == "configured_not_tested")
+    disabled = sum(1 for p in items if p.status_label == "disabled")
+    awaiting = sum(1 for p in items if p.status_label == "not_configured")
+    backlog = sum(1 for p in items if p.status_label == "backlog")
+    retired = sum(1 for p in items if p.status_label == "retired")
 
     return APIResponse(
         data=IntegrationsOverview(
             total_registered=total,
+            active_count=active,
+            enabled_count=enabled,
             configured_count=configured,
             operational_count=operational,
+            degraded_or_failed_count=degraded_or_failed,
+            configured_not_tested_count=configured_not_tested,
             disabled_count=disabled,
             awaiting_credentials_count=awaiting,
+            backlog_count=backlog,
+            retired_count=retired,
             providers=items,
         )
     )

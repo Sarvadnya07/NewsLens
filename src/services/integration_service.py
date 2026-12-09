@@ -20,7 +20,6 @@ from src.ingestion.gdelt import GdeltClient
 from src.ingestion.guardian import GuardianClient
 from src.ingestion.models import (
     STATUS_AUTH_FAILED,
-    STATUS_DISABLED,
     STATUS_FORBIDDEN,
     STATUS_INVALID_REQUEST,
     STATUS_INVALID_RESPONSE,
@@ -60,8 +59,8 @@ class IntegrationManager:
         factcheck: Optional[GoogleFactCheckClient] = None,
     ):
         self.db = db
-        self.rss = rss or RssIngestionService()
-        self.gdelt = gdelt or GdeltClient()
+        self.rss = rss or RssIngestionService(db=self.db)
+        self.gdelt = gdelt or GdeltClient(db=self.db)
         self.newsdata = newsdata or NewsDataClient(db=self.db)
         self.currents = currents or CurrentsClient(db=self.db)
         self.guardian = guardian or GuardianClient(db=self.db)
@@ -90,6 +89,7 @@ class IntegrationManager:
         enabled: bool,
         last_status: Optional[str],
         evidence_is_fresh: bool,
+        has_successful_ingestion: bool = True,
     ) -> str:
         """Maps descriptor state and last telemetry status onto a canonical UI status badge."""
         if not descriptor.is_active:
@@ -102,7 +102,9 @@ class IntegrationManager:
             return "disabled"
         if descriptor.requires_api_key and not configured:
             return "not_configured"
-        if last_status == STATUS_SUCCESS:
+        if last_status in (STATUS_SUCCESS, STATUS_NO_RESULTS):
+            if not has_successful_ingestion:
+                return "configured_not_tested"
             return "operational" if evidence_is_fresh else "degraded"
         if last_status == STATUS_RATE_LIMITED:
             return "rate_limited"
@@ -114,6 +116,7 @@ class IntegrationManager:
             STATUS_INVALID_RESPONSE,
             STATUS_FORBIDDEN,
             STATUS_INVALID_REQUEST,
+            STATUS_AUTH_FAILED,
         ):
             return "provider_error"
         return "configured_not_tested"
@@ -128,8 +131,9 @@ class IntegrationManager:
         recent_history: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
         configured, enabled = self._get_provider_state(descriptor)
-        last_evidence_at = db_status.get("last_attempt_at") or db_status.get("last_refresh_at")
-        evidence_is_fresh = self._evidence_is_fresh(last_evidence_at)
+        last_success_at = db_status.get("last_successful_refresh_at")
+        has_successful_ingestion = bool(last_success_at)
+        evidence_is_fresh = self._evidence_is_fresh(last_success_at)
         cooldown_remaining = self._compute_cooldown_remaining(runtime_state)
 
         last_status: Optional[str] = None
@@ -142,6 +146,7 @@ class IntegrationManager:
             enabled=enabled,
             last_status=last_status,
             evidence_is_fresh=evidence_is_fresh,
+            has_successful_ingestion=has_successful_ingestion,
         )
 
         return {
@@ -370,7 +375,13 @@ class IntegrationManager:
     def _record_connection_outcome(
         self, descriptor: ProviderDescriptor, res: Dict[str, Any]
     ) -> None:
-        """Records connection test results into SQLite source_status table."""
+        """Records connection test results into SQLite source_status table without forging ingestion."""
+        if not descriptor.is_active or res.get("status") in (
+            "not_configured",
+            "disabled",
+            "unsupported",
+        ):
+            return
         try:
             status = (
                 STATUS_SUCCESS
@@ -381,11 +392,7 @@ class IntegrationManager:
                     else (
                         STATUS_AUTH_FAILED
                         if res.get("status") in ("auth_failed", "unauthorized")
-                        else (
-                            STATUS_DISABLED
-                            if res.get("status") == "not_configured"
-                            else STATUS_PROVIDER_UNAVAILABLE
-                        )
+                        else STATUS_PROVIDER_UNAVAILABLE
                     )
                 )
             )
@@ -399,6 +406,7 @@ class IntegrationManager:
                 latency_ms=res.get("latency_ms"),
                 new_items_inserted=0,
                 is_active=1 if descriptor.is_active else 0,
+                is_ingestion=False,
             )
         except Exception as exc:
             logger.warning("Could not record connection outcome for %s: %s", descriptor.name, exc)

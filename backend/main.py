@@ -292,6 +292,7 @@ def verify_admin_access(
 def verify_ingestion_access(
     request: Request,
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    x_admin_session: Optional[str] = Header(None, alias="X-Admin-Session"),
 ) -> bool:
     """Gates ingestion triggers with fail-closed security.
 
@@ -300,10 +301,14 @@ def verify_ingestion_access(
     REQUIRE_ADMIN_AUTH_FOR_INGESTION is false and client is on loopback.
     """
     if is_production():
-        return verify_admin_access(request=request, x_admin_key=x_admin_key)
+        return verify_admin_access(
+            request=request, x_admin_key=x_admin_key, x_admin_session=x_admin_session
+        )
     if not ingestion_enforcement_enabled():
         return True
-    return verify_admin_access(request=request, x_admin_key=x_admin_key)
+    return verify_admin_access(
+        request=request, x_admin_key=x_admin_key, x_admin_session=x_admin_session
+    )
 
 
 # ---------------------------------------------------------------------------

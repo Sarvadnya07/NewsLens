@@ -128,13 +128,26 @@ class ProviderStatusItem(BaseModel):
 
 
 class IntegrationsOverview(BaseModel):
-    """Registry-wide aggregates for the Integrations page."""
+    """Registry-wide aggregates for the Integrations page.
+
+    ``operational_count``, ``degraded_or_failed_count``, ``configured_not_tested_count``,
+    ``awaiting_credentials_count``, ``disabled_count``, ``backlog_count``, and
+    ``retired_count`` form an exact mutually exclusive partition of ``total_registered``.
+    ``active_count``, ``enabled_count``, and ``configured_count`` report non-exclusive
+    capability flags across the registry.
+    """
 
     total_registered: int
+    active_count: int = 0
+    enabled_count: int = 0
     configured_count: int
     operational_count: int
+    degraded_or_failed_count: int = 0
+    configured_not_tested_count: int = 0
     disabled_count: int
     awaiting_credentials_count: int
+    backlog_count: int = 0
+    retired_count: int = 0
     providers: List[ProviderStatusItem]
 
 
