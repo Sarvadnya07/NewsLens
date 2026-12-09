@@ -1,0 +1,64 @@
+{
+  "cold_start_ms": 2769.98,
+  "health_ready": {
+    "success": true,
+    "data": {
+      "ready": true,
+      "database": "connected",
+      "ml_model": "loaded",
+      "fact_checks_indexed": 8,
+      "retriever": "ready"
+    },
+    "message": null
+  },
+  "db_after_boot": {
+    "seeded_exists": true,
+    "articles_count": 2514,
+    "schema_migrations": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ]
+  },
+  "cors": {
+    "allowed_origin_status": 200,
+    "allowed_origin_header": "https://newslens-india.vercel.app",
+    "disallowed_origin_status": 400,
+    "disallowed_origin_header": null
+  },
+  "security_headers": {
+    "status": 200,
+    "x_content_type_options": "nosniff",
+    "x_frame_options": "DENY",
+    "referrer_policy": "strict-origin-when-cross-origin"
+  },
+  "admin_auth": {
+    "unauth_diagnose_status": 401,
+    "session_exchange_status": 200,
+    "token_issued": true,
+    "auth_diagnose_status": 200
+  },
+  "live_endpoints": {
+    "/api/v1/dashboard/summary": 200,
+    "/api/v1/articles?limit=10": 200,
+    "/api/v1/articles?q=India&search_mode=fts": 200,
+    "/api/v1/articles/search/health": 200,
+    "/api/v1/coverage/clusters?limit=5": 200,
+    "/api/v1/coverage/stories?limit=10": 200,
+    "/api/v1/coverage/topics?limit=10": 200,
+    "/api/v1/integrations": 200,
+    "/api/v1/methodology": 200,
+    "POST /api/v1/analysis": 200
+  },
+  "ml_sample_status": null,
+  "admin_session_keys": [
+    "data",
+    "message",
+    "success"
+  ]
+}
